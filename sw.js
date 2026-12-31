@@ -1,0 +1,12 @@
+// Garde l'application dans le téléphone : elle s'ouvre sans réseau.
+const NOM = 'speakup-d03429f18d', FICHIERS = ["icone-180.png","icone-512.png","img/abribus.webp","img/accueil.webp","img/boutique.webp","img/cafe.webp","img/carnet.webp","img/cheminA2.webp","img/cheminB1.webp","img/cheminB2.webp","img/cheminC1.webp","img/cheminC2.webp","img/entrepot.webp","img/entretien.webp","img/hotel.webp","img/mini-abribus.webp","img/mini-boutique.webp","img/mini-cafe.webp","img/mini-entrepot.webp","img/mini-entretien.webp","img/mini-hotel.webp","img/mini-parc.webp","img/mini-presentation.webp","img/mini-reunion.webp","img/mini-salon.webp","img/mini-secretariat.webp","img/mini-service.webp","img/parc.webp","img/presentation.webp","img/reunion.webp","img/rue.webp","img/salon.webp","img/secretariat.webp","img/service.webp","js/app.js","js/cabine.js","js/decors.js","js/dialogues.js","js/donnees.js","js/objets.js","js/paquets.js","js/partenaire.js","js/scene.js","manifest.webmanifest","style.css"], EXTERNES = ["https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/geometries/RoundedBoxGeometry.js","https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/objects/Reflector.js","https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/utils/BufferGeometryUtils.js"], POLICE = "https://fonts.googleapis.com/css2?family=Cabin:wght@400..700&display=swap";
+self.addEventListener('install', e => e.waitUntil((async () => {
+  const c = await caches.open(NOM); await c.addAll(['./', ...FICHIERS].map(u => new Request(u, { cache: 'reload' })));
+  await Promise.allSettled([...EXTERNES.map(u => c.add(u)), fetch(POLICE).then(async r => { await c.put(POLICE, r.clone()); await Promise.allSettled([...(await r.text()).matchAll(/url\((https:[^)]+)\)/g)].map(m => c.add(m[1]))); })]);
+  await self.skipWaiting();
+})()));
+self.addEventListener('activate', e => e.waitUntil(caches.keys().then(l => Promise.all(l.filter(n => n.startsWith('speakup-') && n !== NOM).map(n => caches.delete(n)))).then(() => self.clients.claim())));
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url), chezMoi = u.href.startsWith(registration.scope); if (e.request.method !== 'GET' || !chezMoi && !/(^|\.)(jsdelivr\.net|googleapis\.com|gstatic\.com)$/.test(u.hostname)) return;
+  e.respondWith(caches.open(NOM).then(async c => (await c.match(chezMoi && e.request.mode === 'navigate' ? './' : e.request, { ignoreSearch: chezMoi, ignoreVary: true })) || fetch(e.request)));
+});

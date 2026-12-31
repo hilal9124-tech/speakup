@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Speak Up</title>
+<meta name="description" content="Parle anglais à voix haute, 20 minutes par jour.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0a1222">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Speak Up">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone-180.png">
+<link rel="apple-touch-icon" href="icone-180.png">
+<script>window.__sansIA = true</script>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@400..700&display=swap">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+</head>
+<body data-vue="accueil">
+<div id="fond" aria-hidden="true"><canvas id="toile"></canvas></div>
+<div id="voile" aria-hidden="true"></div>
+
+<header id="haut">
+  <a class="marque" href="#haut" id="marque">Speak Up</a>
+  <nav aria-label="Menu">
+    <button id="nSituations" class="nav" data-va="situations">Situations</button>
+    <button id="nRepete" class="nav" data-va="repete">Répéter</button>
+    <button id="nCarnet" class="nav" data-va="carnet">Carnet<span id="nbCarnet"></span></button>
+    <button id="nChemin" class="nav" data-va="chemin">Chemin</button>
+    <button id="nMethode" class="nav" data-va="methode">Méthode</button>
+  </nav>
+  <button id="nReglages" class="nav">Réglages</button>
+</header>
+
+<!-- ACCUEIL -->
+<main id="accueil" class="vue">
+  <section class="heros">
+    <div class="repere cabine" data-repere="cabine" id="prise" tabindex="0" role="group" aria-label="Cabine téléphonique en 3D. Flèches gauche et droite pour la tourner, Entrée pour ouvrir ou fermer la porte."></div>
+    <div class="bas">
+      <div class="appel">
+        <h1>Décroche. <br>Parle anglais.</h1>
+        <p id="prochain"></p>
+        <div class="rang"><button class="rouge" id="decrocher">Décrocher</button><button class="verre" id="porte" aria-pressed="false" hidden>Ouvrir la porte</button></div>
+        <button class="lien" id="neuf" hidden>Commencer un nouvel appel</button>
+      </div>
+      <div class="jour">
+        <p class="grand"><b id="minutes">0</b><span>min sur 20</span></p>
+        <p id="villePhrase"></p>
+      </div>
+    </div>
+  </section>
+  <section class="calme" id="journee">
+    <div class="large">
+      <h2>Ta progression</h2>
+      <div class="chiffres">
+        <p><b id="serie">0</b><span id="serieMot">jour de suite</span></p>
+        <p><b id="dites">0</b><span id="ditesMot">phrase dite</span></p>
+        <p><b id="appels">0</b><span id="appelsMot">conversation</span></p>
+      </div>
+      <div id="installer"><h2>Mets-la sur ton téléphone</h2><p>Sur iPhone, ouvre cette page dans Safari, touche Partager, puis « Sur l’écran d’accueil ».</p></div>
+      <div id="sauver"><h2>Ta sauvegarde</h2><p>Ta progression reste sur cet appareil. Un fichier te permet de la garder ou de la passer sur un autre.</p><div class="rang"><button class="gris" id="exporter">Enregistrer un fichier</button><button class="gris" id="importer">Reprendre un fichier</button><button class="noir" id="remplacer" hidden>Remplacer ma progression</button></div><input id="fichier" type="file" accept="application/json,.json" hidden><p id="sauveNote" role="status"></p></div>
+      <footer>Les conversations suivent des dialogues écrits à l’avance, sans intelligence artificielle. Quand tu utilises le micro, ton navigateur peut envoyer ta voix à son fabricant (Apple ou Google) pour la transformer en texte. Tous les objets en 3D sont dessinés en code pour ce site. Moteur 3D : three.js (licence MIT). Police : Cabin, de Pablo Impallari (licence OFL). Ta progression reste dans ce navigateur.</footer>
+    </div>
+  </section>
+</main>
+
+<!-- SITUATIONS -->
+<main id="situations" class="vue" hidden>
+  <div class="scene">
+    <div class="repere decor" data-repere="decor" tabindex="0" role="group" aria-label="Décor en 3D. Flèches gauche et droite pour le tourner."></div>
+    <div class="choix">
+      <h1 id="sNom"></h1><p id="sMission"></p>
+      <div class="rang"><button class="rouge" id="decrocher2">Décrocher</button><button class="verre" id="sAvant">Précédent</button><button class="verre" id="sApres">Suivant</button></div>
+    </div>
+  </div>
+  <div class="maquettes" id="bottin" role="radiogroup" aria-label="Situation"></div>
+</main>
+
+<!-- RÉPÈTE APRÈS MOI -->
+<main id="repete" class="vue" hidden>
+  <section class="nuit">
+    <div class="titre"><h1>Répète après moi</h1><p id="rPaquet"></p></div>
+    <div class="ruban">
+      <div id="phrase" lang="en"></div>
+      <p id="rFr"></p>
+      <p id="rScore" role="status"></p>
+      <form id="rDicte" hidden><input id="rDit" type="text" lang="en" aria-label="Dicte la phrase en anglais" placeholder="Dicte la phrase ici" autocomplete="off" autocorrect="off"><button class="blanc">Vérifier</button></form>
+    </div>
+    <div class="commandes">
+      <button class="rouge" id="rMicro"><i aria-hidden="true"></i><span id="rMicroMot">Répéter</span></button>
+      <button class="verre" id="rEcouter">Écouter</button><button class="verre" id="rLent">Lent</button>
+      <button class="verre" id="rAvant">Précédente</button><button class="verre" id="rApres">Suivante</button>
+    </div>
+  </section>
+  <section class="calme"><div class="large deux">
+    <div><h2>Les paquets</h2><div id="paquets" role="radiogroup" aria-label="Paquet de phrases"></div>
+      <form id="gen"><label for="genTheme">Créer ton paquet</label><div class="rang"><input id="genTheme" type="text" placeholder="Au garage, mon métier…" autocomplete="off"></div><label for="genPhrases">Tes phrases, une par ligne</label><textarea id="genPhrases" rows="4" placeholder="My car is broken. = Ma voiture est en panne."></textarea><div class="rang"><button class="noir" id="genBtn">Créer le paquet</button></div><p id="genStatut" role="status"></p></form></div>
+    <div><h2 id="listeTitre"></h2><div class="rang"><button class="gris" id="toutEcouter">Écouter tout le paquet</button><button class="gris" id="supprimer" hidden>Supprimer ce paquet</button></div><div id="liste"></div></div>
+  </div></section>
+</main>
+
+<!-- CARNET -->
+<main id="carnet" class="vue" hidden>
+  <div class="scene">
+    <h1>Mon carnet</h1>
+    <div class="repere livre" data-repere="livre" tabindex="0" role="group" aria-label="Répertoire en 3D. Flèches gauche et droite pour tourner les pages."></div>
+    <div class="rang tourne"><button class="verre" id="cAvant">Page d'avant</button><button class="verre" id="cApres">Page d'après</button></div>
+  </div>
+  <div class="papier">
+    <label for="cherche">Chercher une phrase</label>
+    <input id="cherche" type="search" placeholder="En anglais ou en français" autocomplete="off">
+    <div class="rang"><button class="gris" id="cTout">Écouter tout</button><button class="gris" id="cRepeter">Répéter mon carnet</button></div>
+    <div id="phrases" tabindex="-1"></div>
+  </div>
+</main>
+
+<!-- CHEMIN -->
+<main id="chemin" class="vue" hidden>
+  <div class="scene"><h1>Mon chemin</h1><div class="repere ligne" data-repere="ligne" tabindex="0" role="group" aria-label="Ligne de métro en 3D, cinq stations. Flèches gauche et droite pour changer de station."></div></div>
+  <div class="arret">
+    <div id="stations" role="radiogroup" aria-label="Station"></div>
+    <div class="explique"><p id="eTexte"></p><button class="blanc" id="eNiveau"></button></div>
+  </div>
+</main>
+
+<!-- MÉTHODE -->
+<main id="methode" class="vue" hidden>
+  <article>
+    <h1>Ta méthode</h1>
+    <h2>Pourquoi tu stagnes</h2>
+    <p>Duolingo, les séries en anglais et ton téléphone en anglais, c'est de l'écoute. Ça t'apprend à comprendre, pas à parler. Ta bouche n'a jamais eu besoin de sortir l'anglais vite, donc le réflexe ne se construit pas. Pour débloquer l'oral, il faut parler tous les jours, même seul, même mal.</p>
+    <h2>Ta routine de 20 minutes</h2>
+    <ol class="routine">
+      <li><b>5 min</b><div><h3>Répète après moi</h3><p>Un paquet de phrases, trois fois chacune. Ça chauffe la bouche.</p><button class="gris" data-va="repete">Répéter des phrases</button></div></li>
+      <li><b>10 min</b><div><h3>Une conversation</h3><p>Un jour vie courante, un jour business. Réponds en phrases complètes, même simples.</p><button class="gris" data-va="situations">Choisir une situation</button></div></li>
+      <li><b>5 min</b><div><h3>Bilan et carnet</h3><p>Lis ton bilan, garde les expressions utiles et redis-les à voix haute.</p><button class="gris" data-va="carnet">Ouvrir mon carnet</button></div></li>
+    </ol>
+    <h2>Ce qui fait la différence</h2>
+    <ul>
+      <li>Quand tu regardes une série, mets en pause et répète une réplique à voix haute. Cinq répliques par épisode suffisent.</li>
+      <li>Parle tout seul. Décris en anglais ce que tu fais : <span lang="en">“I'm making coffee, then I'll edit my vlog.”</span></li>
+      <li>Ne cherche pas le mot parfait, contourne. <span lang="en">“The thing you use to…”</span> marche très bien.</li>
+      <li>Le bouton « Je ne sais pas le dire » cherche des phrases proches : écris un ou deux mots en français.</li>
+      <li>Monte d'un niveau quand tu comprends tout sans traduire trois jours de suite.</li>
+    </ul>
+  </article>
+</main>
+
+<!-- CONVERSATION -->
+<main id="appel" class="vue" hidden>
+  <div class="scene">
+    <div class="repere decor" data-repere="decor" tabindex="0" role="group" aria-label="Décor en 3D. Flèches gauche et droite pour le tourner."></div>
+    <div class="etiquette"><strong id="lieu"></strong><span id="mission"></span><button class="lien" id="recommencer">Recommencer</button></div>
+    <button class="repere combine" data-repere="combine" id="combine" aria-label="Raccrocher et voir mon bilan" title="Raccrocher"></button>
+    <p id="qui" role="status"></p>
+  </div>
+  <div class="fil">
+    <div id="texte" class="texte" tabindex="0" aria-label="Conversation"></div>
+    <div class="console">
+      <div id="idees"></div>
+      <p id="statut" role="status"></p>
+      <div class="saisie">
+        <button id="micro" class="rouge"><i aria-hidden="true"></i><span id="microMot">Parler</span></button>
+        <textarea id="reponse" rows="1" aria-label="Ta réponse en anglais" placeholder="Ou tape ici"></textarea>
+        <button id="envoyer" class="blanc">Envoyer</button>
+      </div>
+      <div class="rang aides">
+        <button class="verre" id="aide">Aide-moi à répondre</button>
+        <button class="verre" id="pasDire">Je ne sais pas le dire</button>
+        <button class="verre" id="raccrocher">Raccrocher</button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<!-- BILAN -->
+<main id="bilan" class="vue" hidden>
+  <div class="repere cabine" data-repere="cabine-bilan" aria-hidden="true"></div>
+  <div class="repere mot" data-repere="mot" aria-hidden="true"></div>
+  <div class="feuille">
+    <h1>Tu as raccroché.</h1>
+    <p id="faits"></p>
+    <div id="rapport" aria-live="polite"></div>
+    <div class="rang"><button class="rouge" id="rappeler">Décrocher à nouveau</button><button class="gris" id="reprendre">Reprendre cet appel</button><button class="gris" id="retour">Accueil</button></div>
+  </div>
+</main>
+
+<dialog id="dReglages" aria-labelledby="tR"><form method="dialog">
+  <div class="tete"><h2 id="tR">Réglages</h2><button class="gris" value="ok">Fermer</button></div>
+  <fieldset id="niveaux"><legend>Ton niveau</legend></fieldset>
+  <fieldset id="vitesses"><legend>Vitesse de la voix</legend></fieldset>
+  <label class="coche"><input type="checkbox" id="fixes"><span>Me montrer une autre façon de répondre</span></label>
+  <label class="coche"><input type="checkbox" id="autoplay"><span>Lire les réponses à voix haute</span></label>
+  <label class="coche"><input type="checkbox" id="anime"><span>Décors 3D animés<small id="animeNote"></small></span></label>
+</form></dialog>
+<div id="mot" role="status" hidden><span></span><button class="lien" id="annuler">Annuler</button></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
