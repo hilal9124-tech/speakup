@@ -1,0 +1,395 @@
+import { SITUATIONS, LIEU } from './donnees.js';
+import { PAQUETS } from './paquets.js';
+// Version GitHub, sans IA : dialogues écrits, voix et micro du navigateur. Absent dans la version Claude.
+const HL = window.__sansIA ? await import('./partenaire.js') : null;
+
+const $ = id => document.getElementById(id);
+const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; if (t === 'button') e.type = 'button'; return e; };
+const lien = (x, f) => { const b = el('button', 'lien', x); b.onclick = () => f(b); return b; };
+const pl = (n, un, des) => n > 1 ? des : un;
+
+/* ---------- données : mêmes clés « su. » que l'ancien site ---------- */
+const boite = { get(k, d) { try { const v = localStorage.getItem('su.' + k); return v != null ? JSON.parse(v) : d; } catch { return d; } }, set(k, v) { try { localStorage.setItem('su.' + k, JSON.stringify(v)); } catch { } } };
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const jour = () => ymd(new Date());
+const stats = Object.assign({ said: 0, conv: 0, days: [], secs: {} }, boite.get('stats', {}));
+if (!Array.isArray(stats.days)) stats.days = []; if (!stats.secs || typeof stats.secs !== 'object') stats.secs = {};
+const prefs = Object.assign({ level: 'A2', speed: '0.9', fixes: true, autoplay: true }, boite.get('prefs', {}));
+let carnet = boite.get('book', []); if (!Array.isArray(carnet)) carnet = [];
+let log = boite.get('log', []); if (!Array.isArray(log)) log = [];
+let logSit = boite.get('logScen', null), ouvert = boite.get('open', log.length > 0);
+let sit = SITUATIONS.find(s => s.id === boite.get('scen', 'interview')) || SITUATIONS[5];
+function marquer() { if (!stats.days.includes(jour())) stats.days.push(jour()); stats.days = stats.days.slice(-400); boite.set('stats', stats); chiffres(); }
+const compter = c => { stats[c] = (stats[c] || 0) + 1; marquer(); };
+function ajouterSecondes(s) { if (!(s > 0)) return; s = Math.min(s, 600); stats.secs[jour()] = (stats.secs[jour()] || 0) + s; appelSecs += s; const k = Object.keys(stats.secs).sort(); while (k.length > 60) delete stats.secs[k.shift()]; marquer(); }
+function serie() { const e = new Set(stats.days), d = new Date(); let n = 0; if (!e.has(ymd(d))) d.setDate(d.getDate() - 1); while (e.has(ymd(d))) { n++; d.setDate(d.getDate() - 1); } return n; }
+const noter = () => { boite.set('log', log.slice(-60)); boite.set('logScen', logSit); boite.set('open', ouvert); };
+
+let appelSecs = 0, scene = null;
+function chiffres() {
+  const s = stats.secs[jour()] || 0, m = Math.floor(s / 60), n = serie();
+  $('minutes').textContent = m; $('serie').textContent = n; $('serieMot').textContent = pl(n, 'jour de suite', 'jours de suite');
+  $('dites').textContent = stats.said; $('ditesMot').textContent = pl(stats.said, 'phrase dite', 'phrases dites'); $('appels').textContent = stats.conv; $('appelsMot').textContent = pl(stats.conv, 'conversation', 'conversations');
+  $('villePhrase').textContent = m >= 20 ? 'Toute la ville est allumée. Objectif du jour atteint.' : s > 0 ? `Encore ${20 - m} min au micro pour allumer toute la ville.` : 'Chaque minute au micro allume des fenêtres dans la ville.';
+  scene?.lumiere(Math.min(1, s / 1200));
+}
+
+/* ---------- petit message, avec Annuler ---------- */
+let motT; function message(t, annuler) { const m = $('mot'); m.firstElementChild.textContent = t; $('annuler').hidden = !annuler; $('annuler').onclick = () => { annuler?.(); m.hidden = true; }; m.hidden = false; clearTimeout(motT); motT = setTimeout(() => m.hidden = true, annuler ? 6000 : 2400); }
+
+/* ---------- capacités : partenaire, voix, micro ---------- */
+let micMort = false, sample = null, tts = null, dict = null, dictVu = false, elleParle = false;
+const C = window.claude, use = n => HL ? Promise.resolve(HL[n] || null) : C && typeof C.use === 'function' ? C.use(n).catch(() => null) : Promise.resolve(null);
+const pretIA = use('sample').then(s => sample = s);
+use('tts').then(t => { tts = t; t?.onState(({ state }) => { elleParle = state === 'speaking'; quiParle(); }); });
+use('dictation').then(d => { dict = d; dictVu = true; if (d) brancherMicro(); montrerMicro(); });
+const vitesse = () => parseFloat(prefs.speed) || .9;
+function dire(t, r = vitesse()) {
+  if (!t || micVif) return;                                     // jamais pendant que tu parles
+  if (tts) { tts.speak(t, { language: 'en', rate: r, voice: 'airy' }).catch(e => { if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); }); return; }
+  try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = r; u.onstart = () => { elleParle = true; quiParle(); }; u.onend = u.onerror = () => { elleParle = false; quiParle(); }; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { }
+}
+function taire() { try { tts?.stop()?.catch?.(() => { }); } catch { } try { speechSynthesis.cancel(); } catch { } elleParle = false; }
+
+let micCible = null, micTexte = '', micVif = false, micDebut = 0;
+function brancherMicro() {
+  dict.onPartial(({ text }) => micCible?.direct((micTexte + ' ' + text).replace(/\s+/g, ' ').trim()));
+  dict.onFinal(({ text }) => { micTexte = (micTexte + ' ' + text).replace(/\s+/g, ' ').trim(); micCible?.direct(micTexte); });
+  dict.onState(({ state, reason }) => {
+    micVif = state !== 'idle'; if (state === 'listening' && !micDebut) micDebut = Date.now();
+    micCible?.etat(state);
+    if (state === 'idle') { if (micDebut) { ajouterSecondes((Date.now() - micDebut) / 1000); micDebut = 0; } const c = micCible; micCible = null; c?.fini(micTexte, reason); }
+    quiParle();
+  });
+}
+function ecouter(cible) {
+  if (!dict) return; if (micVif) { dict.stop().catch(() => { }); return; }
+  micTexte = ''; micCible = cible;
+  dict.start({ language: 'en-US' }).catch(e => { if (micCible === cible) { micCible = null; cible.fini('', e?.code); } });
+  taire();
+}
+const erreurMicro = c => HL && ['unavailable', 'network', 'not_granted'].includes(c) ? (sansMicro(c), c === 'not_granted' ? 'Micro refusé. Autorise-le dans ton navigateur, ou dicte dans la case avec le micro de ton clavier.' : c === 'network' ? 'Le micro a besoin d’Internet. Réessaie, ou dicte dans la case avec ton clavier.' : 'Le micro ne marche pas ici. Touche la case et dicte avec le micro de ton clavier, en anglais.') : ({ not_granted: 'Micro refusé pour cette page. Tu peux taper ta réponse.', unavailable: "Micro indisponible ici. Utilise Chrome ou l'app Claude sur ordinateur, ou tape ta réponse.", dismissed: 'Rappuie sur « Parler » et autorise le micro.', hidden: "Le micro s'est coupé quand tu as quitté la page.", rate_limited: 'Micro occupé. Réessaie dans quelques secondes.', time_limit: "L'écoute s'est arrêtée au bout d'une heure. Rappuie pour continuer." }[c] || "Le micro n'a pas marché. Réessaie, ou tape ta réponse.");
+const erreurIA = c => ({ not_granted: "Tu as refusé l'accès à Claude pour cette page. Recharge-la pour réessayer.", rate_limited: "Trop de demandes d'un coup. Attends un peu et réessaie.", absent: "Ton partenaire IA ne répond pas dans cette vue. Ouvre la page sur claude.ai en étant connecté." }[c] || 'Pas de réponse. Vérifie ta connexion et réessaie.');
+async function demander(q, o = {}, local) { if (HL) { await attendre(450); if (o.signal?.aborted) throw { code: 'cancelled' }; return local(); } await pretIA; if (!sample) throw { code: 'absent' }; return sample.json(q, { modelTier: 'default', ...o }); }
+
+/* ---------- vues ---------- */
+const attendre = ms => new Promise(r => setTimeout(r, ms));
+let vue = 'accueil';
+function montrer(v) { vue = v; document.body.dataset.vue = v; for (const x of ['accueil', 'situations', 'repete', 'carnet', 'chemin', 'methode', 'appel', 'bilan']) $(x).hidden = x !== v; document.querySelectorAll('nav [data-va]').forEach(b => { if (b.dataset.va === v) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }); $('haut').classList.remove('plein'); document.querySelector('#prise').dataset.repere = v === 'bilan' ? '' : 'cabine'; document.querySelector('#bilan .cabine').dataset.repere = v === 'bilan' ? 'cabine' : ''; scrollTo({ top: 0, behavior: 'instant' }); enTete(); }
+function enTete() { $('haut').classList.toggle('plein', (['accueil', 'repete'].includes(vue) && scrollY > innerHeight - 90) || (vue === 'methode' && scrollY > 12) || vue === 'bilan' && scrollY > 12); }
+addEventListener('scroll', enTete, { passive: true });
+// Passer d'un écran à l'autre. En plein appel, l'appel est gardé.
+async function aller(v) {
+  if (passage || v === vue) { if (v === vue) scrollTo({ top: 0 }); return; }
+  if (vue === 'appel') { quitter(); message('Appel gardé. Décroche pour le reprendre.'); } else couperMicro();
+  passage = true; if (scene) { $('voile').classList.add('ferme'); await attendre(260); }
+  if (v === 'accueil') { montrer(v); scene?.rue(); porte(false); accueil(); } else { montrer(v); entrer(v); }
+  $('voile').classList.remove('ferme'); passage = false;
+}
+function entrer(v) {
+  if (v === 'situations') situations(); if (v === 'repete') { scene?.fil(); repete(); } if (v === 'carnet') { carnetEcran(); } if (v === 'chemin') { station = prefs.level; cheminEcran(); }
+}
+document.querySelectorAll('[data-va]').forEach(b => b.onclick = () => aller(b.dataset.va));
+const allerSituations = () => aller('situations');
+$('marque').onclick = e => { e.preventDefault(); aller('accueil'); };
+
+function accueil() {
+  const suite = ouvert && log.length && logSit === sit.id, p = $('prochain'); p.textContent = '';
+  p.append((suite ? 'Appel en attente : ' : 'Prochain appel : ') + sit.fr + '. ', (() => { const b = el('button', '', 'Changer'); b.id = 'changer'; b.onclick = allerSituations; return b; })());
+  $('decrocher').textContent = suite ? "Reprendre l'appel" : 'Décrocher'; $('neuf').hidden = !suite;
+  chiffres();
+}
+/* ---------- choisir une situation : douze maquettes ---------- */
+const image2D = v => { $(v).querySelector('.scene').style.backgroundImage = `url(img/${LIEU[sit.id]}.webp)`; };
+function situations() {
+  const box = $('bottin'); if (!box.children.length) for (const [k, titre] of [['Vie', 'La vie de tous les jours'], ['Business', 'Le business']]) {
+    box.append(el('h2', '', titre)); const d = el('div', 'rangee');
+    for (const s of SITUATIONS.filter(s => s.k === k)) { const b = el('button', 'maquette'), i = el('img'); b.setAttribute('role', 'radio'); b.dataset.id = s.id; i.src = `img/mini-${LIEU[s.id]}.webp`; i.alt = ''; i.width = 260; i.height = 200; i.loading = 'lazy'; b.append(i, el('span', '', s.fr)); b.onclick = () => choisir(s); d.append(b); }
+    box.append(d);
+  }
+  box.querySelectorAll('.maquette').forEach(b => { const on = b.dataset.id === sit.id; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; });
+  const suite = ouvert && log.length && logSit === sit.id; $('sNom').textContent = sit.fr; $('sMission').textContent = sit.mission; $('decrocher2').textContent = suite ? "Reprendre l'appel" : 'Décrocher'; image2D('situations'); scene?.salle(sit.id);
+}
+function choisir(s, foyer = true) { sit = s; boite.set('scen', s.id); situations(); const b = document.querySelector(`.maquette[data-id=${s.id}]`); if (foyer) b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+const ordre = () => [...document.querySelectorAll('.maquette')].map(b => SITUATIONS.find(s => s.id === b.dataset.id)), voisin = p => { const l = ordre(); return l[(l.indexOf(sit) + p + l.length) % l.length]; };
+$('sAvant').onclick = () => choisir(voisin(-1), false); $('sApres').onclick = () => choisir(voisin(1), false); $('decrocher2').onclick = () => decrocher();
+const fleche = e => ({ ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key]);
+$('bottin').addEventListener('keydown', e => { const p = fleche(e); if (!p) return; e.preventDefault(); choisir(voisin(p)); });
+let porteOuverte = false;
+function porte(o) { porteOuverte = o; scene?.porte(o); $('porte').textContent = o ? 'Fermer la porte' : 'Ouvrir la porte'; $('porte').setAttribute('aria-pressed', o); }
+$('porte').onclick = () => porte(!porteOuverte);
+$('prise').addEventListener('keydown', e => { if (e.target === $('prise') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); porte(!porteOuverte); } });
+
+/* ---------- décrocher, raccrocher ---------- */
+let passage = false, essai = 0;
+async function decrocher(neuf = false) {
+  if (passage) return; passage = true; const suite = !neuf && ouvert && log.length && logSit === sit.id;
+  if (!suite) { log = []; logSit = sit.id; ouvert = true; appelSecs = 0; noter(); compter('conv'); }
+  essai++; $('idees').textContent = ''; $('reponse').value = '';
+  if (!suite) repondre(); else { statut('Ton appel est resté là. Continue quand tu veux.'); }
+  if (scene && vue !== 'accueil') { $('voile').classList.add('ferme'); await attendre(300); if (vue === 'situations' || vue === 'bilan') { montrer('accueil'); scene.rue(); document.body.classList.add('monte'); $('voile').classList.remove('ferme'); } }
+  if (scene) { document.body.classList.add('monte'); scene.decroche(); await attendre(1250); $('voile').classList.add('ferme'); await attendre(430); }
+  document.body.classList.remove('monte'); montrer('appel'); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; scene?.salle(sit.id); image2D('appel'); dessinerFil(); quiParle();
+  $('voile').classList.remove('ferme'); passage = false; (dict ? $('micro') : $('reponse')).focus({ preventScroll: true });
+}
+$('decrocher').onclick = () => decrocher(); $('neuf').onclick = () => decrocher(true);
+function quitter() {
+  essai++; ctl?.abort(); const c = micCible; micCible = null;
+  if (c && micTexte) { log.push({ role: 'me', text: micTexte }); compter('said'); }
+  if (micVif) dict.stop().catch(() => { }); taire(); occuper(false); noter();
+}
+async function raccrocher() {
+  if (passage) return; passage = true; quitter(); ouvert = false; noter();
+  if (scene) { $('voile').classList.add('ferme'); await attendre(430); }
+  montrer('bilan'); scene?.raccroche(); $('voile').classList.remove('ferme'); passage = false; faireBilan(); $('rappeler').focus({ preventScroll: true });
+}
+$('raccrocher').onclick = $('combine').onclick = raccrocher;
+const rentrer = () => aller('accueil');
+$('retour').onclick = rentrer;
+$('rappeler').onclick = async () => { essai++; ctl?.abort(); decrocher(true); };
+$('reprendre').onclick = () => { essai++; ctl?.abort(); sit = SITUATIONS.find(s => s.id === logSit) || sit; ouvert = true; noter(); decrocher(); };
+$('recommencer').onclick = () => { quitter(); log = []; logSit = sit.id; ouvert = true; appelSecs = 0; noter(); compter('conv'); $('idees').textContent = ''; dessinerFil(); repondre(); };
+
+/* ---------- conversation ---------- */
+let occupe = false, ctl = null, direct = null;
+const statut = (t, err) => { $('statut').textContent = t; $('statut').classList.toggle('err', !!err); };
+function occuper(b) { occupe = b; for (const i of ['envoyer', 'aide', 'pasDire']) $(i).disabled = b; $('micro').disabled = b && !micVif; quiParle(); }
+function montrerMicro() { if (vue === 'repete' && !micVif) repete(); $('micro').hidden = dictVu && !dict; if (dictVu && !dict) $('reponse').placeholder = 'Tape ta réponse en anglais'; }
+function quiParle() {
+  const q = $('qui'), v = micVif ? 'moi' : elleParle ? 'elle' : ''; q.className = v; q.textContent = micVif ? 'Tu parles' : elleParle ? `${sit.qui} parle` : occupe ? `${sit.qui} réfléchit…` : 'À toi'; scene?.parle(v || null);
+}
+function regles() {
+  const lv = prefs.level;
+  return `You are an English speaking partner for a French learner whose spoken English is around ${lv} (CEFR). This is a SPOKEN role-play: ${sit.en}.
+The learner's messages come from speech recognition: ignore missing punctuation, capital letters and small transcription glitches.
+Rules for "reply":
+- Stay in character. Speak naturally, like a real person, at ${lv} difficulty (A2: short simple sentences and very common words; B1: everyday vocabulary; B2: natural with some idioms; C1/C2: fully native, fast, idiomatic).
+- 1 to 3 sentences, always end with ONE question that makes the learner talk.
+- If the learner writes in French, gently answer in English and help them say it in English.
+- Never write French in "reply". No emojis, no stage directions.
+Rules for "fix" (about the learner's LAST message only; null on the first turn or if it already sounded natural):
+- "better": the learner's message as a native speaker would SAY it (spoken, natural, same meaning, same length roughly).
+- "why_fr": one short sentence in French on the main improvement (natural phrasing or vocabulary, no grammar jargon).
+Reply with ONLY JSON, "reply" first: {"reply": string, "fix": {"better": string, "why_fr": string} | null}`;
+}
+const normal = s => String(s).toLowerCase().replace(/['’‘]/g, '').replace(/%/g, ' percent').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean).join(' ');
+// La réponse arrive petit à petit : on l'affiche et on la lit dès que la phrase est complète.
+function debutReponse(t) { const m = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)("?)/.exec(t); if (!m) return null; try { return { t: JSON.parse('"' + m[1] + '"'), fini: !!m[2] }; } catch { return null; } }
+async function repondre() {
+  const moi = essai; occuper(true); statut(''); let ligne = null, dit = false, texte = '';
+  const lire = t => { if (dit || !prefs.autoplay) return; dit = true; const go = () => { if (moi !== essai) return; if (vue === 'appel' && !passage) dire(t); else setTimeout(go, 120); }; go(); };
+  try {
+    const q = [{ role: 'user', content: regles() }, ...log.map(m => ({ role: m.role === 'me' ? 'user' : 'assistant', content: m.text })).slice(-20)];
+    if (!log.length) q.push({ role: 'user', content: '(Start the role-play now with your first line. Set the scene in one short sentence, then ask your first question.)' });
+    ctl = new AbortController(); let r = null;
+    try {
+      r = await demander(q, { cache: false, signal: ctl.signal, onText: ({ text }) => {
+        if (moi !== essai) return; const d = debutReponse(text); if (!d?.t) return; texte = d.t;
+        if (!ligne?.isConnected) { ligne = tour({ role: 'ai', text: '' }, true); $('texte').append(ligne); } ligne.querySelector('p').textContent = d.t; bas(); if (d.fini) lire(d.t);
+      } }, () => HL.suite(sit, log));
+    } catch (e) { if (e?.code !== 'invalid_json' || !texte) throw e; }
+    if (moi !== essai) return;
+    const rep = String(r?.reply || texte).trim(); if (!rep) throw { code: 'vide' };
+    const der = log.at(-1); let neuf = null;
+    if (der?.role === 'me' && r?.fix?.better && normal(r.fix.better) !== normal(der.text)) { der.fix = { better: String(r.fix.better), why_fr: String(r.fix.why_fr || '') }; neuf = der; }
+    log.push({ role: 'ai', text: rep }); noter(); dessinerFil(neuf); lire(rep);
+    if (HL?.fini(sit, log)) { statut('L’appel est fini. Réponds si tu veux, puis raccroche pour voir ton bilan.'); return; }
+    statut(dict ? 'Appuie sur « Parler », réponds en anglais, puis appuie sur « J’ai fini ».' : dictVu ? 'Le micro n’est pas disponible ici. Tape ta réponse, ou dicte avec le micro de ton clavier.' : 'À toi.');
+  } catch (e) { if (moi !== essai) return; ligne?.remove(); if (e?.code !== 'cancelled') { statut(erreurIA(e?.code) + ' ', true); $('statut').append(lien('Réessayer', () => { if (!occupe) repondre(); })); } }
+  finally { if (moi === essai) occuper(false); }
+}
+new ResizeObserver(() => bas()).observe($('texte'));
+const bas = () => { $('texte').scrollTop = 1e6; };
+const auCarnet = en => carnet.some(b => b.en === en);
+function garder(en, fr) { const b = lien(auCarnet(en) ? 'Dans le carnet' : 'Garder', () => { ajouter(en, fr); b.textContent = 'Dans le carnet'; b.disabled = true; }); b.disabled = auCarnet(en); return b; }
+function tour(m, enCours, neuf) {
+  const d = el('div', 'tour ' + (m.role === 'ai' ? 'elle' : 'moi'));
+  if (m.role === 'ai') {
+    d.append(el('small', '', sit.qui)); const p = el('p', '', m.text); p.lang = 'en'; d.append(p); if (enCours) return d;
+    if (m.fr) d.append(el('p', 'fr', m.fr));
+    const o = el('div', 'outils'); o.append(lien('Réécouter', () => dire(m.text)), lien('Plus lentement', () => dire(m.text, .75)));
+    if (!m.fr) o.append(lien('Traduire', async b => { b.disabled = true; b.textContent = 'Je traduis…'; if (HL) { m.fr = HL.traduire(sit, m.text); noter(); d.replaceWith(tour(m)); return; } try { await pretIA; if (!sample) throw { code: 'absent' }; const r = await sample('Translate into natural spoken French. Reply with the translation only:\n\n' + m.text, { modelTier: 'default' }); m.fr = r.text.trim(); noter(); d.replaceWith(tour(m)); } catch (e) { b.disabled = false; b.textContent = 'Traduire'; statut(erreurIA(e?.code), true); } }));
+    d.append(o); return d;
+  }
+  const a = el('div'); a.append(el('small', '', 'Toi')); const p = el('p', '', m.text); p.lang = 'en'; a.append(p); d.append(a);
+  if (m.fix?.better && prefs.fixes) {
+    const f = el('div', 'mieux' + (neuf ? ' pose' : '')); f.append(el('small', '', HL ? 'Autre façon de répondre' : 'Plus naturel')); const q = el('p', '', m.fix.better); q.lang = 'en'; f.append(q); if (m.fix.why_fr) f.append(el('p', 'pourquoi', m.fix.why_fr));
+    const o = el('div', 'outils'); o.append(lien('Écouter', () => dire(m.fix.better)), garder(m.fix.better, m.fix.why_fr || '')); f.append(o); d.append(f);
+  } else d.classList.add('seul');
+  a.querySelector('small').style.cssText = 'display:block;font-size:15px;font-weight:600;margin-bottom:4px;color:var(--gris)';
+  return d;
+}
+function dessinerFil(neuf) { const t = $('texte'); t.textContent = ''; log.forEach(m => t.append(tour(m, false, m === neuf))); const e = [...t.querySelectorAll('.elle')].at(-1); e?.classList.add('fort'); if (direct) t.append(direct); bas(); }
+function envoyer() {
+  const v = $('reponse').value.trim(); if (!v || occupe || micVif) { if (!v) { statut('Dis ou tape une phrase d’abord.'); $('reponse').focus(); } return; }
+  log.push({ role: 'me', text: v }); noter(); compter('said'); $('reponse').value = ''; $('idees').textContent = ''; taire(); dessinerFil(); repondre();
+}
+$('envoyer').onclick = envoyer;
+$('reponse').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); envoyer(); } });
+const cibleAppel = {
+  direct(t) { if (direct) { direct.querySelector('p').textContent = t; bas(); } },
+  etat(s) {
+    const on = s === 'listening'; $('micro').classList.toggle('vif', on); $('micro').disabled = s === 'finishing'; $('microMot').textContent = on ? 'J’ai fini' : s === 'idle' ? 'Parler' : 'Un instant…';
+    if (on && !direct) { direct = el('div', 'tour direct'); const p = el('p'); p.lang = 'en'; direct.append(el('small', '', 'Je t’écoute'), p); $('texte').append(direct); bas(); statut('Parle. Tes mots s’affichent au fur et à mesure.'); }
+    if (s === 'starting') statut('J’ouvre le micro…');
+  },
+  fini(t, raison) {
+    direct?.remove(); direct = null; $('micro').classList.remove('vif'); $('micro').disabled = false; $('microMot').textContent = 'Parler'; quiParle(); const voulu = raison === 'stopped' || raison === 'viewer_stopped';
+    if (t) { $('reponse').value = t; if (voulu) envoyer(); else statut('Vérifie ta phrase, puis appuie sur Envoyer.'); } else statut(voulu ? 'Je n’ai rien entendu. Parle un peu plus fort et réessaie.' : erreurMicro(raison), !voulu);
+  }
+};
+$('micro').onclick = () => { if (occupe && !micVif) return; if (!dict) { statut('Le micro se prépare. Réessaie dans une seconde.'); return; } ecouter(cibleAppel); };
+
+function idee(en, fr) { const d = el('div', 'idee'), b = el('b', '', en); b.lang = 'en'; const o = el('div', 'outils'); o.append(lien('Écouter', () => dire(en)), lien('Lent', () => dire(en, .75)), garder(en, fr)); d.append(b, el('span', '', fr), o); return d; }
+async function aider(attente, q, rendre, local) {
+  if (occupe || micVif) return; const moi = essai, box = $('idees'); occuper(true); box.textContent = ''; statut(attente);
+  try { const r = await demander(q, {}, local); if (moi !== essai) return; rendre(r, box); bas(); } catch (e) { if (moi === essai) statut(erreurIA(e?.code), true); } finally { if (moi === essai) occuper(false); }
+}
+$('aide').onclick = () => {
+  const der = log.findLast(m => m.role === 'ai'); if (!der) { statut('Attends sa première phrase.'); return; }
+  aider(HL ? 'Je cherche des idées…' : 'Je cherche trois idées…', `A French learner (spoken English level ${prefs.level}) must answer this line in a role-play (${sit.en}):\n"${der.text}"\nGive 3 different short answers they could SAY, at their level, natural spoken English. Reply with ONLY JSON: [{"en": string, "fr": string}] (fr = French translation).`, (r, box) => { const l = (Array.isArray(r) ? r : []).filter(x => x?.en).slice(0, 3); if (!l.length) throw {}; l.forEach(i => box.append(idee(String(i.en), String(i.fr || '')))); statut('Écoute une idée, puis dis-la avec tes mots.'); }, () => HL.idees(sit, der.text));
+};
+$('pasDire').onclick = () => {
+  const v = $('reponse').value.trim(); if (!v) { statut('Écris ta phrase en français dans la case, puis rappuie ici.'); $('reponse').focus(); return; }
+  aider('Je cherche comment le dire…', `Translate this into natural SPOKEN English that a ${prefs.level} learner can say (simple if the level is low). Context: ${sit.en}.\n"${v}"\nReply with ONLY JSON: {"en": string}`, (r, box) => { if (HL) { if (!r.length) { statut('Je n’ai pas de phrase proche. Essaie avec un ou deux mots simples.'); return; } r.forEach(x => box.append(idee(x.en, x.fr))); statut('Voici les phrases les plus proches. Écoute, puis adapte.'); return; } const en = String(r?.en || '').trim(); if (!en) throw {}; box.append(idee(en, v)); $('reponse').value = ''; dire(en); statut('Écoute, puis redis-la avec ta voix.'); }, () => HL.chercher(v, carnet));
+};
+
+/* ---------- bilan ---------- */
+async function faireBilan() {
+  const moi = essai, dit = log.filter(m => m.role === 'me'), box = $('rapport'); box.textContent = ''; const s = Math.round(appelSecs);
+  $('faits').textContent = `${sit.fr} : ${dit.length} ${pl(dit.length, 'phrase', 'phrases')}` + (s ? `, ${s < 60 ? s + ' s' : Math.floor(s / 60) + ' min ' + String(s % 60).padStart(2, '0')} au micro.` : '.');
+  if (dit.length < 2) { box.append(el('p', '', 'Il me faut au moins deux phrases de toi pour faire un bilan utile. Reprends cet appel, ou décroche à nouveau.')); return; }
+  box.append(el('p', '', 'Je prépare ton bilan…')); ctl = new AbortController();
+  try {
+    const r = await demander(`Tu es un coach d'anglais oral bienveillant. Un apprenant francophone (niveau ${prefs.level}) a dit ceci pendant un jeu de rôle (${sit.en}). Ses phrases viennent de la reconnaissance vocale, ignore la ponctuation.\n\n${dit.map(m => '- ' + m.text).join('\n')}\n\nRéponds avec UNIQUEMENT ce JSON, en français avec le tutoiement, sauf les expressions anglaises :\n{"good": [2 phrases courtes sur ce qui marche], "work": [2 conseils concrets pour sonner plus naturel à l'oral], "expressions": [5 objets {"en": expression anglaise utile pour cette situation à son niveau, "fr": traduction}], "cheer": une phrase d'encouragement}`, { cache: false, signal: ctl.signal }, () => HL.bilan(sit, log));
+    if (moi !== essai) return; box.textContent = ''; const L = x => Array.isArray(x) ? x : [];
+    const bloc = (t, l) => { if (!l.length) return; const d = el('section'), u = el('ul'); l.forEach(x => u.append(el('li', '', String(x)))); d.append(el('h2', '', t), u); box.append(d); };
+    bloc(HL ? 'Ton appel en chiffres' : 'Ce qui marche', L(r?.good)); bloc(HL ? 'Pour la prochaine fois' : 'À travailler', L(r?.work));
+    const ex = L(r?.expressions).filter(x => x?.en).map(x => ({ en: String(x.en), fr: String(x.fr || '') }));
+    if (ex.length) { const d = el('section'); d.append(el('h2', '', HL ? 'Des réponses à garder' : 'À garder pour la prochaine fois')); const bs = ex.map(x => { const f = fiche(x.en, x.fr), g = garder(x.en, x.fr); f.lastChild.append(g); d.append(f); return g; }); const b = el('button', 'gris', 'Tout garder dans le carnet'); b.onclick = () => { bs.forEach(g => { if (!g.disabled) g.click(); }); b.disabled = true; message('Gardé dans ton carnet'); }; d.append(b); box.append(d); }
+    if (r?.cheer) box.append(el('p', 'bravo', String(r.cheer))); if (!box.children.length) throw {};
+  } catch (e) { if (moi !== essai) return; box.textContent = ''; box.append(el('p', '', erreurIA(e?.code)), lien('Refaire le bilan', faireBilan)); }
+}
+function fiche(en, fr) { const d = el('div', 'fiche'), b = el('b', '', en); b.lang = 'en'; const o = el('div', 'outils'); o.append(lien('Écouter', () => dire(en)), lien('Lent', () => dire(en, .75))); d.append(b, el('span', '', fr), o); return d; }
+
+/* ---------- carnet et réglages ---------- */
+function ajouter(en, fr) { if (!en || auCarnet(en)) return; carnet.unshift({ en, fr, at: jour() }); boite.set('book', carnet); dessinerCarnet(); message('Gardé dans ton carnet'); }
+const dessinerCarnet = () => { $('nbCarnet').textContent = carnet.length || ''; if (vue === 'carnet') carnetEcran(); };
+/* Le répertoire : phrases classées par lettre, quatre par page. */
+let pages = [], double = 0;
+const lettre = t => (/[a-z0-9]/i.exec(t)?.[0] || '#').toUpperCase(), sansAccent = t => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’‘]/g, "'").toLowerCase();
+function carnetEcran() {
+  const tri = [...carnet].sort((a, b) => lettre(a.en).localeCompare(lettre(b.en)) || a.en.localeCompare(b.en)); pages = [];
+  for (const e of tri) { const l = lettre(e.en), p = pages.at(-1); if (p && p.e.length < 4) { p.e.push(e); if (!p.l.includes(l)) p.l.push(l); } else pages.push({ l: [l], e: [e] }); }
+  for (const p of pages) p.lettre = p.l.length > 1 ? `${p.l[0]} – ${p.l.at(-1)}` : p.l[0];
+  if (scene) double = scene.livre(pages); else $('carnet').querySelector('.scene').style.backgroundImage = 'url(img/carnet.webp)'; listeCarnet(); boutonsPages(); $('cTout').disabled = $('cRepeter').disabled = !carnet.length;
+}
+const nbDoubles = () => Math.max(1, Math.ceil(pages.length / 2)), boutonsPages = () => { $('cAvant').disabled = double <= 0; $('cApres').disabled = double >= nbDoubles() - 1; };
+function page(p) { const n = Math.max(0, Math.min(nbDoubles() - 1, double + p)); if (n === double) return; double = n; scene?.tourner(n); boutonsPages(); }
+$('cAvant').onclick = () => page(-1); $('cApres').onclick = () => page(1);
+function listeCarnet() {
+  const box = $('phrases'), q = sansAccent($('cherche').value.trim()); box.textContent = '';
+  if (!carnet.length) { box.append(el('p', '', 'Ton carnet est vide. Pendant un appel ou dans ton bilan, appuie sur « Garder » à côté d’une phrase.')); return; }
+  const l = pages.flatMap(p => p.e).filter(e => !q || sansAccent(e.en).includes(q) || sansAccent(e.fr || '').includes(q)); if (!l.length) { box.append(el('p', '', 'Aucune phrase ne correspond.')); return; }
+  if (q) { const k = pages.findIndex(p => p.e.includes(l[0])) >> 1; page(k - double); }
+  l.forEach(c => { const f = fiche(c.en, c.fr || ''), m = meilleur(c.en); if (m != null) f.insertBefore(el('small', '', `Meilleur : ${m} % des mots reconnus`), f.lastChild); f.lastChild.append(lien('Répéter', () => { pq = MIEN; rang = carnet.indexOf(c); aller('repete'); }), lien('Retirer', () => { const i = carnet.indexOf(c); carnet.splice(i, 1); boite.set('book', carnet); dessinerCarnet(); message('Phrase retirée', () => { carnet.splice(i, 0, c); boite.set('book', carnet); dessinerCarnet(); }); })); box.append(f); });
+}
+$('cherche').oninput = listeCarnet; $('cTout').onclick = () => direListe(carnet.map(c => c.en)); $('cRepeter').onclick = () => { pq = MIEN; rang = 0; aller('repete'); };
+
+/* ---------- répète après moi ---------- */
+const MIEN = 'Mon carnet', meilleur = en => boite.get('best.' + en, null); let perso = boite.get('custom', {}); if (!perso || typeof perso !== 'object' || Array.isArray(perso)) perso = {};
+let pq = boite.get('pack', null), rang = 0; const mien = () => pq === MIEN && !perso[MIEN];
+const contenu = n => perso[n] || PAQUETS[n] || (n === MIEN ? carnet.map(c => [c.en, c.fr || '']) : []);
+if (!contenu(pq).length) pq = Object.keys(PAQUETS)[0];
+const CHIFFRES = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, fifty: 50, hundred: 100 };
+const memeMot = (a, b) => a === b || String(CHIFFRES[a]) === b || String(CHIFFRES[b]) === a;
+function comparer(cible, dit) { const a = normal(cible).split(' '), b = normal(dit).split(' ').filter(Boolean), n = a.length, m = b.length, dp = Array.from({ length: n + 1 }, () => Array(m + 1).fill(0)); for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i][j] = memeMot(a[i], b[j]) ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]); const bons = new Set(); for (let i = 0, j = 0; i < n && j < m;) { if (memeMot(a[i], b[j])) { bons.add(i); i++; j++; } else if (dp[i + 1][j] >= dp[i][j + 1]) i++; else j++; } return { score: Math.round(100 * bons.size / Math.max(n, 1)), bons, n }; }
+const phraseIci = () => contenu(pq)[rang] || contenu(pq)[0];
+function repete() {
+  if (!contenu(pq).length) { pq = Object.keys(PAQUETS)[0]; rang = 0; } const l = contenu(pq); rang = Math.min(rang, l.length - 1); const [en, fr] = l[rang], box = $('phrase'); box.textContent = ''; let k = 0;
+  // Un bouton par mot affiché ; il connaît la place de ses mots dans la phrase à comparer.
+  for (const m of en.split(/\s+/)) { const c = normal(m).split(' ').filter(Boolean).length, b = el('button', '', m); b.dataset.de = k; b.dataset.nb = c; k += c; b.dataset.etat = ''; b.setAttribute('aria-label', m + ', écouter lentement'); b.onclick = () => dire(m.replace(/^[^\w]+|[^\w'’%]+$/g, '') || m, .7); box.append(b); }
+  $('phrase').classList.toggle('longue', en.length > 34); $('rFr').textContent = fr; $('rPaquet').textContent = `${pq}, phrase ${rang + 1} sur ${l.length}`; const s = meilleur(en); $('rScore').textContent = s != null ? `Ton meilleur : ${s} % des mots reconnus.` : dictVu && !dict ? HL ? 'Écoute, puis dicte la phrase avec le micro de ton clavier.' : 'Le micro n’est pas disponible ici. Écoute, puis répète quand même à voix haute.' : 'Écoute, puis répète au micro.'; $('rMicro').hidden = dictVu && !dict || micMort; if (HL && (dictVu && !dict || micMort)) $('rDicte').hidden = false; listes();
+}
+function listes() {
+  const box = $('paquets'); box.textContent = ''; const noms = [...Object.keys(PAQUETS), ...Object.keys(perso)]; if (carnet.length && !perso[MIEN]) noms.push(MIEN);
+  for (const n of noms) { const b = el('button', 'paquet'), on = n === pq; b.setAttribute('role', 'radio'); b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; b.append(el('strong', '', n), el('span', '', perso[n] ? 'Créé par toi' : `${contenu(n).length} ${pl(contenu(n).length, 'phrase', 'phrases')}`)); b.onclick = () => prendre(n); box.append(b); }
+  $('listeTitre').textContent = pq; $('supprimer').hidden = !perso[pq]; const L = $('liste'); L.textContent = '';
+  contenu(pq).forEach(([en, fr], i) => { const b = el('button', 'phraseL'), s = meilleur(en); if (i === rang) b.setAttribute('aria-current', 'true'); const e = el('b', '', en); e.lang = 'en'; b.append(e, el('span', '', fr), el('i', '', s != null ? s + ' %' : '')); b.onclick = () => { couperMicro(); rang = i; repete(); scrollTo({ top: 0 }); }; L.append(b); });
+}
+function prendre(n) { couperMicro(); pq = n; rang = 0; if (n !== MIEN || perso[n]) boite.set('pack', n); repete(); [...document.querySelectorAll('.paquet')].find(b => b.getAttribute('aria-checked') === 'true')?.focus({ preventScroll: true }); }
+$('paquets').addEventListener('keydown', e => { const p = fleche(e); if (!p) return; e.preventDefault(); const l = [...document.querySelectorAll('.paquet')]; l[(l.indexOf(document.activeElement) + p + l.length) % l.length].click(); });
+const bouger = p => { couperMicro(); taire(); const n = contenu(pq).length; rang = (rang + p + n) % n; repete(); }; $('rAvant').onclick = () => bouger(-1); $('rApres').onclick = () => bouger(1);
+$('rEcouter').onclick = () => dire(phraseIci()[0]); $('rLent').onclick = () => dire(phraseIci()[0], .75); $('toutEcouter').onclick = () => direListe(contenu(pq).map(p => p[0]));
+const allumer = (r, fini) => { for (const b of $('phrase').children) { const de = +b.dataset.de, nb = +b.dataset.nb; let ok = true; for (let i = 0; i < nb; i++) ok &&= r.bons.has(de + i); b.dataset.etat = ok ? 'oui' : fini ? 'non' : ''; } };
+$('rMicro').onclick = () => {
+  if (!dict) { $('rScore').textContent = 'Le micro se prépare. Réessaie dans une seconde.'; return; } const [en] = phraseIci();
+  ecouter({
+    direct(t) { allumer(comparer(en, t), false); },
+    etat(s) { const on = s === 'listening'; $('rMicro').classList.toggle('vif', on); $('rMicro').disabled = s === 'finishing'; $('rMicroMot').textContent = on ? 'J’ai fini' : s === 'idle' ? 'Répéter' : 'Un instant…'; if (on) { allumer({ bons: new Set() }, false); $('rScore').textContent = 'Parle. Les mots reconnus s’allument.'; } },
+    fini(t, raison) { finMicroR(); if (!t) { allumer({ bons: new Set() }, false); $('rScore').textContent = raison === 'stopped' || raison === 'viewer_stopped' ? 'Je n’ai rien entendu. Parle un peu plus fort et réessaie.' : erreurMicro(raison); return; }
+      noterPhrase(en, t); }
+  });
+};
+function noterPhrase(en, t) { const r = comparer(en, t), avant = meilleur(en); compter('said'); if (r.score > (avant ?? -1)) boite.set('best.' + en, r.score); allumer(r, true); listes();
+      $('rScore').textContent = `${r.bons.size} ${pl(r.bons.size, 'mot reconnu', 'mots reconnus')} sur ${r.n}, soit ${r.score} %.` + (avant != null && r.score > avant ? ' Ton record.' : '') + (r.bons.size < r.n ? ' Appuie sur un mot éteint pour l’écouter lentement.' : ' Tout est allumé.'); }
+function sansMicro(c) { if (c === 'unavailable') micMort = true; if (vue === 'repete') { $('rDicte').hidden = false; $('rMicro').hidden = micMort; } }
+$('rDicte')?.addEventListener('submit', e => { e.preventDefault(); const t = $('rDit').value.trim(); if (!t) { $('rScore').textContent = 'Dicte ou tape la phrase dans la case.'; $('rDit').focus(); return; } $('rDit').value = ''; $('rDit').blur(); noterPhrase(phraseIci()[0], t); });
+function finMicroR() { $('rMicro').classList.remove('vif'); $('rMicro').disabled = false; $('rMicroMot').textContent = 'Répéter'; }
+function couperMicro() { if (micCible) { micCible = null; finMicroR(); } if (micVif) dict.stop().catch(() => { }); taire(); }
+function direListe(l) { if (!l.length || micVif) return; if (tts) { tts.speak(l.map(t => ({ text: t, language: 'en' })), { rate: vitesse(), voice: 'airy' }).catch(() => message('La voix ne répond pas. Réessaie dans un instant.')); return; } try { speechSynthesis.cancel(); l.forEach(t => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = vitesse(); speechSynthesis.speak(u); }); } catch { } }
+$('supprimer').onclick = () => { const n = pq, v = perso[n]; if (!v) return; delete perso[n]; boite.set('custom', perso); prendre(Object.keys(PAQUETS)[0]); message('Paquet supprimé', () => { perso[n] = v; boite.set('custom', perso); prendre(n); }); };
+$('gen').onsubmit = async e => {
+  e.preventDefault(); const theme = $('genTheme').value.trim(), st = $('genStatut'); if (!theme) { st.textContent = HL ? 'Donne un nom à ton paquet.' : 'Écris un thème d’abord.'; $('genTheme').focus(); return; }
+  if (HL) { const l = HL.lirePaquet($('genPhrases').value); if (!l.length) { st.textContent = 'Écris au moins une phrase en anglais.'; $('genPhrases').focus(); return; } let n = theme.slice(0, 28); if (PAQUETS[n] || perso[n] || n === MIEN) n += ' (à toi)'; perso[n] = l; boite.set('custom', perso); $('genTheme').value = $('genPhrases').value = st.textContent = ''; prendre(n); message('Paquet créé'); return; } if ($('genBtn').disabled) return; $('genBtn').disabled = true; st.textContent = 'Je crée tes phrases…';
+  try { const r = await demander(`Create 6 short, useful phrases a French learner (spoken level ${prefs.level}) would actually SAY out loud about this theme: "${theme}". Natural spoken English, 4 to 12 words each, mix of questions and statements. Reply with ONLY JSON: [{"en": string, "fr": string}] (fr = natural French translation).`, { cache: false }); const l = (Array.isArray(r) ? r : []).filter(x => x?.en).slice(0, 8).map(x => [String(x.en), String(x.fr || '')]); if (!l.length) throw {};
+    let n = theme.length > 28 ? theme.slice(0, 27) + '…' : theme; if (PAQUETS[n] || n === MIEN) n += ' (à toi)'; perso[n] = l; boite.set('custom', perso); $('genTheme').value = ''; st.textContent = ''; if (vue === 'repete') prendre(n); message('Paquet créé'); } catch (x) { st.textContent = erreurIA(x?.code); } finally { $('genBtn').disabled = false; }
+};
+
+/* ---------- mon chemin ---------- */
+const NIVEAUX = [['A2', 'Tu comprends beaucoup mais tu cherches tes mots. Le but ici : tenir cinq minutes de conversation simple sans passer au français.'], ['B1', 'Raconter ton week-end, donner ton avis, te présenter en entretien.'], ['B2', 'Débattre, négocier un prix, mener une réunion simple. C’est le niveau « je travaille en anglais ».'], ['C1', 'Parler vite et naturellement, nuancer, faire de l’humour, présenter des chiffres devant un client.'], ['C2', 'Presque comme un natif. Ça prend des années : la routine de chaque jour compte plus que les longues séances.']];
+let station = prefs.level; const noms = NIVEAUX.map(n => n[0]);
+function cheminEcran() {
+  if (!noms.includes(station)) station = 'A2'; const box = $('stations'); if (!box.children.length) noms.forEach(n => { const b = el('button', 'station'); b.setAttribute('role', 'radio'); b.dataset.n = n; b.append(el('strong', '', n), el('span', '', '')); b.onclick = () => { station = n; cheminEcran(); }; box.append(b); });
+  for (const b of box.children) { const n = b.dataset.n; b.setAttribute('aria-checked', n === station); b.tabIndex = n === station ? 0 : -1; b.classList.toggle('ici', n === prefs.level); b.lastChild.textContent = n === prefs.level ? 'Tu es ici' : ''; }
+  $('eTexte').textContent = NIVEAUX[noms.indexOf(station)][1]; $('eNiveau').textContent = station === prefs.level ? 'C’est ton niveau actuel' : `Passer en ${station}`; $('eNiveau').disabled = station === prefs.level; if (scene) scene.chemin(prefs.level, station); else $('chemin').querySelector('.scene').style.backgroundImage = `url(img/chemin${prefs.level}.webp)`;
+}
+const versStation = (p, i) => { station = noms[i ?? Math.max(0, Math.min(4, noms.indexOf(station) + p))]; cheminEcran(); };
+$('stations').addEventListener('keydown', e => { const p = fleche(e); if (!p) return; e.preventDefault(); versStation(p); [...$('stations').children].find(b => b.dataset.n === station).focus(); });
+$('eNiveau').onclick = () => { prefs.level = station; boite.set('prefs', prefs); const r = $('level-' + station); if (r) r.checked = true; cheminEcran(); message(HL ? `Ton niveau est noté : ${station}` : `Tes conversations passent en ${station}`); };
+
+const ouvrir = d => { const m = $('mot'); d.showModal(); d.append(m); d.onclose = () => { document.body.append(m); if (vue === 'appel') dessinerFil(); }; d.onclick = e => { if (e.target === d) d.close(); }; };
+$('nReglages').onclick = () => ouvrir($('dReglages'));
+function pilules(id, cle, l) { for (const [v, t] of l) { const a = el('label', 'pil'), i = el('input'); i.type = 'radio'; i.name = cle; i.value = v; i.id = cle + '-' + v.replace('.', '-'); i.checked = prefs[cle] === v; i.onchange = () => { prefs[cle] = v; boite.set('prefs', prefs); if (vue === 'chemin') { station = prefs.level; cheminEcran(); } }; a.append(i, el('span', '', t)); $(id).append(a); } }
+pilules('niveaux', 'level', ['A2', 'B1', 'B2', 'C1', 'C2'].map(x => [x, x])); pilules('vitesses', 'speed', [['0.8', 'Lente'], ['0.9', 'Posée'], ['1', 'Normale'], ['1.15', 'Rapide']]);
+for (const k of ['fixes', 'autoplay']) { $(k).checked = prefs[k]; $(k).onchange = () => { prefs[k] = $(k).checked; boite.set('prefs', prefs); if (k === 'autoplay' && !prefs[k]) taire(); }; }
+
+/* ---------- 3D : chargée après le texte ; sinon, une image fixe ---------- */
+const calme = matchMedia('(prefers-reduced-motion: reduce)');
+let montage = null; const veut3D = () => prefs.anime ?? !calme.matches;
+const sans3D = t => { document.body.dataset.d3 = 'non'; $('porte').hidden = true; $('prise').hidden = true; $('animeNote').textContent = t || ''; };
+async function trois() {
+  if (!veut3D()) { scene?.couper(true); scene3 = scene || scene3; scene = null; sans3D(calme.matches ? 'Ton appareil demande de limiter les animations.' : ''); return; }
+  if (scene3) { scene = scene3; scene.couper(false); } else {
+    montage ||= import('./scene.js').then(m => m.monter($('toile'), { porte, decrocher, page, station: versStation, perdu() { scene = scene3 = montage = null; sans3D('La 3D s’est arrêtée. Le site marche sans elle.'); } }));
+    try { const s = await montage; if (!veut3D()) return; scene = scene3 = s; } catch (e) { montage = null; console.warn('3D indisponible', e); sans3D('La 3D ne marche pas sur cet appareil. Le site marche sans elle.'); return; }
+  }
+  document.body.dataset.d3 = 'oui'; $('porte').hidden = $('prise').hidden = false; $('animeNote').textContent = ''; if (vue === 'appel') scene.salle(sit.id); else if (['situations', 'repete', 'carnet', 'chemin'].includes(vue)) entrer(vue); else if (vue === 'accueil') scene.rue(); chiffres(); quiParle(); window.__scene = scene;
+}
+let scene3 = null; $('anime').checked = veut3D(); $('anime').onchange = () => { prefs.anime = $('anime').checked; boite.set('prefs', prefs); trois(); };
+
+/* ---------- version GitHub : sauvegarde par fichier, installation ---------- */
+if (HL) {
+  $('exporter').onclick = () => { const d = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('su.')) d[k] = localStorage.getItem(k); } const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ site: 'Speak Up', donnees: d })], { type: 'application/json' })); a.download = `speak-up-${jour()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); $('sauveNote').textContent = 'Fichier enregistré.'; };
+  let recu = null; $('importer').onclick = () => $('fichier').click();
+  $('fichier').onchange = async () => { const f = $('fichier').files[0]; $('fichier').value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); const l = Object.entries(d.donnees || {}).filter(([k, v]) => k.startsWith('su.') && typeof v === 'string'); l.forEach(([, v]) => JSON.parse(v)); if (d.site !== 'Speak Up' || !l.length) throw 0; recu = l; $('remplacer').hidden = false; $('sauveNote').textContent = 'Ce fichier va remplacer la progression de cet appareil.'; } catch { recu = null; $('remplacer').hidden = true; $('sauveNote').textContent = 'Ce fichier ne vient pas de Speak Up.'; } };
+  $('remplacer').onclick = () => { if (!recu) return; Object.keys(localStorage).filter(k => k.startsWith('su.')).forEach(k => localStorage.removeItem(k)); recu.forEach(([k, v]) => localStorage.setItem(k, v)); location.reload(); };
+  if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('installer').hidden = true;
+  navigator.storage?.persist?.().catch(() => { }); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+if (ouvert && log.length) sit = SITUATIONS.find(s => s.id === logSit) || sit;
+accueil(); dessinerCarnet(); quiParle();
+const garde = window.claude?.hot;
+function demarrer(d) { if (d?.reponse) $('reponse').value = d.reponse; if (d?.appel && ouvert && log.length) { montrer('appel'); image2D('appel'); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; dessinerFil(); statut('La page a été mise à jour. Ton appel continue.'); } (window.requestIdleCallback || setTimeout)(() => trois(), { timeout: 800 }); }
+garde?.snapshot?.(() => ({ reponse: $('reponse').value, appel: vue === 'appel' }));
+if (garde?.ready) garde.ready(demarrer); else demarrer(garde?.data);

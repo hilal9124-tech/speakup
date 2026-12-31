@@ -1,0 +1,17 @@
+// Les 12 situations, reprises telles quelles de l'ancien site. « qui » = la personne au bout du fil.
+export const SITUATIONS=[
+ {id:"smalltalk",qui:"Ta rencontre",k:"Vie",fr:"Discussion libre",en:"a friendly small-talk chat between new acquaintances: weekend, hobbies, family, films",mission:"Tu rencontres quelqu'un. Parle de toi, de tes loisirs, de ton week-end."},
+ {id:"cafe",qui:"La serveuse",k:"Vie",fr:"Café / restaurant",en:"ordering at a café or restaurant in London; you are the waiter",mission:"Tu es au restaurant à Londres. Commande, pose des questions sur le menu, demande l'addition."},
+ {id:"travel",qui:"Le réceptionniste",k:"Vie",fr:"Voyage & hôtel",en:"checking in at a hotel abroad and asking for directions and recommendations; you are the receptionist",mission:"Tu arrives à l'hôtel. Fais ton check-in et demande des bons plans dans la ville."},
+ {id:"story",qui:"Ton amie",k:"Vie",fr:"Raconter une histoire",en:"the learner tells you about a memorable trip or event; you ask follow-up questions about details and feelings",mission:"Raconte un voyage ou un souvenir marquant. L'IA te pose des questions."},
+ {id:"opinion",qui:"Ton amie",k:"Vie",fr:"Donner son avis",en:"a friendly debate on everyday topics (social media, city vs countryside, remote work); ask the learner's opinion and push back gently",mission:"Donne ton avis et défends-le. L'IA n'est pas toujours d'accord."},
+ {id:"interview",qui:"La recruteuse",k:"Business",fr:"Entretien d'embauche",en:"a job interview; you are the hiring manager asking classic interview questions one at a time",mission:"Tu passes un entretien. Présente-toi, parle de ton parcours et de tes qualités."},
+ {id:"meeting",qui:"Le chef d'équipe",k:"Business",fr:"Réunion d'équipe",en:"a team meeting about a project that is behind schedule; you are the team lead",mission:"Le projet est en retard. Explique pourquoi et propose des solutions."},
+ {id:"sales",qui:"Le client",k:"Business",fr:"Vendre un produit",en:"a sales call; you are a potential client and the learner pitches a product or service to you, you ask questions and raise objections",mission:"Vends un produit ou un service à un client qui hésite. Réponds à ses objections."},
+ {id:"nego",qui:"Le fournisseur",k:"Business",fr:"Négocier un prix",en:"a price negotiation with a supplier; you are the supplier, firm but fair",mission:"Tu achètes à un fournisseur. Obtiens un meilleur prix ou de meilleures conditions."},
+ {id:"complaint",qui:"Le client mécontent",k:"Business",fr:"Client mécontent",en:"customer service; you are an unhappy customer with a late delivery and the learner must handle the complaint",mission:"Un client est en colère : sa commande est en retard. Calme-le et trouve une solution."},
+ {id:"phone",qui:"L'assistante",k:"Business",fr:"Appel téléphonique",en:"a professional phone call to set up a meeting; you are the assistant of a busy director",mission:"Tu appelles pour obtenir un rendez-vous avec un directeur très occupé."},
+ {id:"present",qui:"Le directeur",k:"Business",fr:"Présenter des chiffres",en:"the learner presents results and figures (sales, growth, percentages) to you, a senior manager who asks questions",mission:"Présente des résultats chiffrés (ventes, hausse, pourcentages) à ton manager."}
+];
+// Le décor 3D de chaque situation.
+export const LIEU = { smalltalk: 'abribus', cafe: 'cafe', travel: 'hotel', story: 'salon', opinion: 'parc', interview: 'entretien', meeting: 'reunion', sales: 'boutique', nego: 'entrepot', complaint: 'service', phone: 'secretariat', present: 'presentation' };

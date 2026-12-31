@@ -1,0 +1,79 @@
+// Version sans IA (GitHub) : dialogues écrits à l'avance, voix et micro du navigateur. Ne prétend jamais corriger ni juger.
+import { SITUATIONS } from './donnees.js';
+import { PAQUETS } from './paquets.js';
+import { DIALOGUES, FIN } from './dialogues.js';
+
+SITUATIONS.forEach(s => { s.mission = s.mission.replace("L'IA", 'Ton amie'); });
+const mots = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’‘]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+const BYE = ['Goodbye! Talk to you soon.', 'Au revoir ! À bientôt.'];
+const fin = s => FIN[s.k], estFin = (s, t) => t === fin(s)[0] || t === BYE[0];
+const replique = (s, t) => DIALOGUES[s.id].find(l => l[0] === t);
+const reponses = (s, t) => estFin(s, t) ? [['Thank you. Goodbye!', 'Merci. Au revoir !'], ['It was nice talking to you.', 'C’était sympa de discuter avec vous.']] : replique(s, t)?.[2] || [];
+export const fini = (s, log) => estFin(s, log.findLast(m => m.role === 'ai')?.text);
+
+export function suite(s, log) {
+  const dites = log.filter(m => m.role === 'ai'), L = DIALOGUES[s.id], n = dites.length, der = log.at(-1);
+  const r = n < L.length ? L[n] : n === L.length ? fin(s) : BYE; let fix = null;
+  if (der?.role === 'me' && dites.length) {                       // la réponse d'exemple la plus proche de la sienne
+    const moi = new Set(mots(der.text)), c = reponses(s, dites.at(-1).text).map(x => [mots(x[0]).filter(m => moi.has(m)).length, x]).sort((a, b) => b[0] - a[0])[0]?.[1];
+    if (c) fix = { better: c[0], why_fr: c[1] };
+  }
+  return { reply: r[0], fix };
+}
+export const traduire = (s, t) => replique(s, t)?.[1] || (t === fin(s)[0] ? fin(s)[1] : t === BYE[0] ? BYE[1] : 'Je n’ai pas la traduction de cette phrase.');
+export const idees = (s, t) => reponses(s, t).map(([en, fr]) => ({ en, fr }));
+
+/* « Je ne sais pas le dire » : cherche les phrases les plus proches parmi celles du site. */
+const VIDES = new Set('je tu il elle on nous vous ils le la les un une des de du d l a au aux et ou est c ce ca que qu qui ne pas n s se me m te t mon ma mes ton ta tes votre vos pour en y dans sur avec suis ai as avez plait'.split(' '));
+export function chercher(fr, carnet = []) {
+  const q = [...new Set(mots(fr).filter(m => !VIDES.has(m)))]; if (!q.length) return []; const vus = new Set(), proche = (a, b) => a === b || a.length > 4 && b.length > 4 && a.slice(0, 5) === b.slice(0, 5);
+  return [...carnet.map(c => [c.en, c.fr || '']), ...Object.values(PAQUETS).flat(), ...Object.values(DIALOGUES).flat().flatMap(l => l[2])]
+    .filter(([en]) => !vus.has(en) && vus.add(en)).map(([en, f]) => { const m = mots(f); return { en, fr: f, n: q.filter(x => m.some(y => proche(x, y))).length / q.length }; }).filter(x => x.n >= .34).sort((a, b) => b.n - a.n).slice(0, 3);
+}
+
+/* Bilan : seulement des faits comptés, puis des conseils fixes liés à ces faits. */
+export function bilan(s, log) {
+  const dit = log.filter(m => m.role === 'me').map(m => m.text), t = dit.map(x => x.trim().split(/\s+/).length), total = t.reduce((a, b) => a + b, 0), moy = total / dit.length, tout = ' ' + dit.map(x => mots(x).join(' ')).join(' ') + ' ', long = dit[t.indexOf(Math.max(...t))];
+  const good = [`Tu as dit ${total} mots en anglais, environ ${Math.round(moy)} par réponse.`, `Ta réponse la plus longue : « ${long} »`], work = [];
+  if (moy < 6) work.push('Tes réponses sont courtes. Ajoute une deuxième phrase à chaque fois, même très simple.');
+  if (!/ (because|so|but) /.test(tout)) work.push('Relie tes idées avec « because », « so » ou « but ».');
+  if (!/ (what|when|where|how|why|who|could|can|do|does|is there) /.test(tout)) work.push('Pose toi aussi une question, comme dans une vraie conversation.');
+  if (work.length < 2) work.push('Refais cet appel sans regarder les idées, avec d’autres réponses.');
+  const vues = log.filter(m => m.role === 'ai').flatMap(m => reponses(s, m.text)), ex = []; for (const [en, fr] of vues) if (ex.length < 5 && !dit.some(d => mots(d).join(' ') === mots(en).join(' ')) && !ex.some(e => e.en === en)) ex.push({ en, fr });
+  return { good, work: work.slice(0, 2), expressions: ex };
+}
+// Une phrase par ligne : « anglais = français ».
+export const lirePaquet = t => String(t).split('\n').map(l => l.split(/\s+=\s*|\s*=\s+/)).map(([en, ...f]) => [en.trim().slice(0, 160), f.join(' = ').trim().slice(0, 200)]).filter(l => /[a-z]/i.test(l[0])).slice(0, 30);
+
+/* ---------- voix du téléphone ou de l'ordinateur ---------- */
+const S = window.speechSynthesis;
+const choisirVoix = () => { const v = S.getVoices().filter(v => /^en/i.test(v.lang)), note = x => (/en.GB/i.test(x.lang) ? 4 : /en.US/i.test(x.lang) ? 2 : 0) + (/premium|enhanced|natural|google/i.test(x.name) ? 3 : 0) + (x.default ? 1 : 0); return v.sort((a, b) => note(b) - note(a))[0]; };
+let ecouteurs = [], tour = 0, garde = [];
+const etatVoix = state => ecouteurs.forEach(f => f({ state }));
+export const tts = S && window.SpeechSynthesisUtterance ? {
+  onState(f) { ecouteurs.push(f); },
+  async speak(t, { rate = .9 } = {}) {
+    const moi = ++tour, l = (Array.isArray(t) ? t.map(x => x.text) : [t]), v = choisirVoix(); if (S.speaking || S.pending) S.cancel();
+    garde = l.map((x, i) => { const u = new SpeechSynthesisUtterance(x); u.lang = v?.lang || 'en-GB'; if (v) u.voice = v; u.rate = rate; u.onstart = () => { if (moi === tour) etatVoix('speaking'); }; u.onend = u.onerror = () => { if (moi === tour && i === l.length - 1) etatVoix('idle'); }; S.speak(u); return u; });
+  },
+  async stop() { tour++; S.cancel(); etatVoix('idle'); }
+} : null;
+// iPhone n'autorise la voix qu'après un premier geste : on l'ouvre avec une phrase vide et muette.
+if (tts) { S.getVoices(); addEventListener('click', () => { if (S.speaking || S.pending) return; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; S.speak(u); }, { once: true, capture: true }); }
+
+/* ---------- micro : reconnaissance vocale du navigateur ---------- */
+const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+let P = () => { }, F = () => { }, E = () => { }, rec = null, minuteur;
+export const dictation = R ? {
+  onPartial(f) { P = f; }, onFinal(f) { F = f; }, onState(f) { E = f; },
+  async start({ language }) {
+    if (rec) throw { code: 'rate_limited' }; const r = rec = new R(); let texte = '', raison = 'ended', clos = false; r.lang = language; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+    const fermer = () => { if (clos) return; clos = true; clearTimeout(minuteur); rec = null; F({ text: texte }); E({ state: 'idle', reason: r.voulu ? 'stopped' : raison }); }; r.fermer = fermer;
+    r.onstart = () => { if (!r.voulu) E({ state: 'listening' }); };
+    r.onresult = e => { if (clos) return; texte = [...e.results].map(x => x[0].transcript.trim()).join(' ').replace(/\s+/g, ' ').trim(); P({ text: texte }); };
+    r.onerror = e => { raison = { 'not-allowed': 'not_granted', 'service-not-allowed': 'unavailable', 'audio-capture': 'unavailable', 'language-not-supported': 'unavailable', network: 'network', 'no-speech': 'stopped' }[e.error] || raison; if (raison !== 'stopped' && raison !== 'ended') r.voulu = false; };
+    r.onend = fermer; E({ state: 'starting' }); try { r.start(); } catch { raison = 'unavailable'; fermer(); }
+  },
+  async stop() { const r = rec; if (!r) return; r.voulu = true; E({ state: 'finishing' }); try { r.stop(); } catch { } clearTimeout(minuteur); minuteur = setTimeout(() => { try { r.abort(); } catch { } r.fermer(); }, 2500); }
+} : null;
+document.addEventListener('visibilitychange', () => { if (document.hidden) { dictation?.stop(); tts?.stop(); } });
