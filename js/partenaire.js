@@ -3,6 +3,7 @@ import { SITUATIONS } from './donnees.js';
 import { PAQUETS } from './paquets.js';
 import { DIALOGUES, FIN } from './dialogues.js';
 import { DEBATS, FLOU } from './plateau.js';
+import { VOIX, SONS } from './voix.js';
 
 SITUATIONS.forEach(s => { s.mission = s.mission.replace("L'IA", 'Ton amie'); });
 const mots = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’‘]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
@@ -62,19 +63,33 @@ export const lirePaquet = t => String(t).split('\n').map(l => l.split(/\s+=\s*|\
 
 /* ---------- voix du téléphone ou de l'ordinateur ---------- */
 const S = window.speechSynthesis;
-const choisirVoix = (rang = 0) => { const v = S.getVoices().filter(v => /^en/i.test(v.lang)), note = x => (/en.GB/i.test(x.lang) ? 4 : /en.US/i.test(x.lang) ? 2 : 0) + (/premium|enhanced|natural|google/i.test(x.name) ? 3 : 0) + (x.default ? 1 : 0); v.sort((a, b) => note(b) - note(a)); return v[rang] || v[0]; };
-let ecouteurs = [], tour = 0, garde = [];
+const choisirVoix = () => { const v = S.getVoices().filter(v => /^en/i.test(v.lang)), note = x => (/en.GB/i.test(x.lang) ? 4 : /en.US/i.test(x.lang) ? 2 : 0) + (/premium|enhanced|natural|neural|siri/i.test(x.name) ? 9 : /google/i.test(x.name) ? 3 : 0) + (x.default ? 1 : 0); v.sort((a, b) => note(b) - note(a)); return v[0]; };
+let ecouteurs = [], tour = 0, garde = [], finir = null;
 const etatVoix = state => ecouteurs.forEach(f => f({ state }));
-export const tts = S && window.SpeechSynthesisUtterance ? {
+/* Voix naturelles : fabriquées à l'avance avec Kokoro (voix/fabriquer.py). Un seul lecteur, débloqué au premier geste (règle de l'iPhone). */
+const lecteur = window.Audio ? new Audio() : null, paquets = {}; let adresse = null;
+const paquet = v => paquets[v] ||= fetch(`audio/${v}.bin`).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).catch(e => { delete paquets[v]; throw e; });
+export const preparer = qui => { for (const v of new Set([VOIX[qui] || VOIX.modele, VOIX.modele, ...(qui === 'tv' ? [VOIX.Alex, VOIX.Casey] : [])])) paquet(v).catch(() => { }); };
+async function humaine(t, qui, rate, moi) {
+  const v = [VOIX[qui], VOIX.modele].find(v => v && SONS[v]?.[t]); if (!v || !lecteur) return 'absente';
+  let o; try { o = await paquet(v); } catch { return 'absente'; } if (moi !== tour) return 'coupee'; const [d, n] = SONS[v][t];
+  if (adresse) URL.revokeObjectURL(adresse); lecteur.title = t; lecteur.src = adresse = URL.createObjectURL(new Blob([o.slice(d, d + n)], { type: 'audio/mpeg' })); lecteur.preservesPitch = true; lecteur.playbackRate = rate;
+  return new Promise(ok => { finir = () => ok('coupee'); lecteur.onplaying = () => { if (moi === tour) etatVoix('speaking'); }; lecteur.onended = () => ok('dite'); lecteur.onerror = () => ok('absente'); lecteur.play().catch(() => ok(moi === tour ? 'absente' : 'coupee')); });
+}
+// Voix de l'appareil, seulement pour les phrases que l'application ne connaît pas (celles que tu ajoutes).
+const appareil = (t, rate, moi) => S && window.SpeechSynthesisUtterance ? new Promise(ok => { const v = choisirVoix(), u = new SpeechSynthesisUtterance(t); finir = () => ok('coupee'); u.lang = v?.lang || 'en-GB'; if (v) u.voice = v; u.rate = rate * .95; u.onstart = () => { if (moi === tour) etatVoix('speaking'); }; u.onend = () => ok('dite'); u.onerror = () => ok(moi === tour ? 'dite' : 'coupee'); garde = [u]; S.speak(u); }) : 'dite';
+const silence = () => { finir?.(); finir = null; try { lecteur?.pause(); } catch { } if (S?.speaking || S?.pending) S.cancel(); };
+export const tts = lecteur || S ? {
   onState(f) { ecouteurs.push(f); },
-  async speak(t, { rate = .9, voice } = {}) {
-    const moi = ++tour, l = (Array.isArray(t) ? t.map(x => x.text) : [t]), v = choisirVoix(voice === 'rounded' ? 1 : 0); if (S.speaking || S.pending) S.cancel();
-    garde = l.map((x, i) => { const u = new SpeechSynthesisUtterance(x); u.lang = v?.lang || 'en-GB'; if (v) u.voice = v; u.rate = rate; u.onstart = () => { if (moi === tour) etatVoix('speaking'); }; u.onend = u.onerror = () => { if (moi === tour && i === l.length - 1) etatVoix('idle'); }; S.speak(u); return u; });
+  async speak(t, { rate = 1, qui } = {}) {                      // se termine quand tout est dit
+    const moi = ++tour; silence();
+    for (const x of Array.isArray(t) ? t.map(x => x.text) : [t]) { let r = await humaine(x, qui, rate, moi); if (r === 'absente' && moi === tour) r = await appareil(x, rate, moi); if (moi !== tour || r === 'coupee') throw { code: 'stopped' }; }
+    etatVoix('idle');
   },
-  async stop() { tour++; S.cancel(); etatVoix('idle'); }
+  async stop() { tour++; silence(); etatVoix('idle'); }
 } : null;
-// iPhone n'autorise la voix qu'après un premier geste : on l'ouvre avec une phrase vide et muette.
-if (tts) { S.getVoices(); addEventListener('click', () => { if (S.speaking || S.pending) return; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; S.speak(u); }, { once: true, capture: true }); }
+const MUET = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+if (tts) { S?.getVoices(); addEventListener('click', () => { if (lecteur && lecteur.paused && !adresse) { lecteur.src = MUET; lecteur.play().catch(() => { }); } if (!S || S.speaking || S.pending) return; const u = new SpeechSynthesisUtterance(' '); u.volume = 0; S.speak(u); }, { once: true, capture: true }); }
 
 /* ---------- micro : reconnaissance vocale du navigateur ---------- */
 const R = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -85,7 +100,7 @@ export const dictation = R ? {
     if (rec) throw { code: 'rate_limited' }; const r = rec = new R(); let texte = '', raison = 'ended', clos = false; r.lang = language; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
     const fermer = () => { if (clos) return; clos = true; clearTimeout(minuteur); rec = null; F({ text: texte }); E({ state: 'idle', reason: r.voulu ? 'stopped' : raison }); }; r.fermer = fermer;
     r.onstart = () => { if (!r.voulu) E({ state: 'listening' }); };
-    r.onresult = e => { if (clos) return; texte = [...e.results].map(x => x[0].transcript.trim()).join(' ').replace(/\s+/g, ' ').trim(); P({ text: texte }); };
+    r.onresult = e => { if (clos) return; texte = [...e.results].reduce((a, x) => { const t = x[0].transcript.trim(); return a && t.toLowerCase().startsWith(a.toLowerCase()) ? t : (a + ' ' + t).trim(); }, '').replace(/\s+/g, ' '); P({ text: texte }); };
     r.onerror = e => { raison = { 'not-allowed': 'not_granted', 'service-not-allowed': 'unavailable', 'audio-capture': 'unavailable', 'language-not-supported': 'unavailable', network: 'network', 'no-speech': 'stopped' }[e.error] || raison; if (raison !== 'stopped' && raison !== 'ended') r.voulu = false; };
     r.onend = fermer; E({ state: 'starting' }); try { r.start(); } catch { raison = 'unavailable'; fermer(); }
   },

@@ -15,7 +15,8 @@ const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0
 const jour = () => ymd(new Date());
 const stats = Object.assign({ said: 0, conv: 0, days: [], secs: {} }, boite.get('stats', {}));
 if (!Array.isArray(stats.days)) stats.days = []; if (!stats.secs || typeof stats.secs !== 'object') stats.secs = {};
-const prefs = Object.assign({ level: 'A2', speed: '0.9', fixes: true, autoplay: true }, boite.get('prefs', {}));
+const prefs = Object.assign({ level: 'A2', speed: '1', fixes: true, autoplay: true, oral: true, pause: '3', voix: 'buttery' }, boite.get('prefs', {}));
+if (!prefs.v2) { prefs.v2 = 1; if (prefs.speed === '0.9') prefs.speed = '1'; if (!prefs.autoplay) prefs.oral = false; }   // ralentie, la voix sonnait robot
 let carnet = boite.get('book', []); if (!Array.isArray(carnet)) carnet = [];
 let log = boite.get('log', []); if (!Array.isArray(log)) log = [];
 let logSit = boite.get('logScen', null), ouvert = boite.get('open', log.length > 0);
@@ -44,16 +45,28 @@ const C = window.claude, use = n => HL ? Promise.resolve(HL[n] || null) : C && t
 const pretIA = use('sample').then(s => sample = s);
 use('tts').then(t => { tts = t; t?.onState(({ state }) => { elleParle = state === 'speaking'; quiParle(); }); });
 use('dictation').then(d => { dict = d; dictVu = true; if (d) brancherMicro(); montrerMicro(); });
-const vitesse = () => parseFloat(prefs.speed) || .9;
+const vitesse = () => parseFloat(prefs.speed) || 1;
 function dire(t, r = vitesse(), qui) {
-  if (!t || micVif) return;                                     // jamais pendant que tu parles
+  if (!t) return; if (micVif) { if (micCible === cibleAppel && oral()) couper().then(() => dire(t, r, qui)); return; }   // jamais pendant que tu parles
   const ch = CHRONIQUEURS[qui]; if (ch) { orateur = qui; scene?.orateur(ch.i); quiParle(); }
-  if (tts) { tts.speak(t, { language: 'en', rate: r, voice: ch?.voix || 'airy' }).catch(e => { if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); }); return; }
+  const moi = essai, apres = () => { if (vue === 'appel' && moi === essai) aToi(moi); };
+  if (tts) { tts.speak(t, { language: 'en', rate: r, voice: ch?.voix || prefs.voix, qui: qui || (vue === 'appel' && log.some(m => m.role === 'ai' && m.text === t) ? sit.id : 'modele') }).then(apres, e => { if (e?.code === 'stopped') return; if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); apres(); }); return; }
   try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = r; u.onstart = () => { elleParle = true; quiParle(); }; u.onend = u.onerror = () => { elleParle = false; quiParle(); }; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { }
 }
 function taire() { try { tts?.stop()?.catch?.(() => { }); } catch { } try { speechSynthesis.cancel(); } catch { } elleParle = false; }
 
 let micCible = null, micTexte = '', micVif = false, micDebut = 0;
+/* ---------- discussion à l'oral : tu parles, une pause envoie ta phrase, la réponse est dite, puis c'est à toi ---------- */
+let pauseT = null, autoMort = false, autoDepart = false; const oral = () => prefs.oral && !!dict && !micMort;
+const guetter = t => { clearTimeout(pauseT); if (oral()) pauseT = setTimeout(() => { if (micVif && micCible === cibleAppel) dict.stop().catch(() => { }); }, t ? (parseFloat(prefs.pause) || 3) * 1000 : 15000); };
+// Ferme le micro sans rien envoyer.
+async function couper() { clearTimeout(pauseT); const c = micCible; micCible = null; if (c === cibleAppel) cibleAppel.ranger(); if (micVif) await dict.stop().catch(() => { }); for (let i = 0; micVif && i < 60; i++) await attendre(50); }
+async function aToi(moi) {
+  for (let i = 0; occupe && i < 100; i++) await attendre(50); await attendre(200);
+  if (moi !== essai || vue !== 'appel' || passage || occupe || micVif || elleParle || !oral() || $('reponse').value.trim() || document.hidden || document.querySelector('dialog[open]') || HL?.fini(sit, log)) return;
+  if (HL && !autoMort) { autoDepart = true; ecouter(cibleAppel); return; }
+  $('micro').classList.add('attend'); statut('À toi : appuie sur « Parler » et réponds à voix haute.'); if (document.activeElement !== $('reponse')) $('micro').focus({ preventScroll: true });
+}
 function brancherMicro() {
   dict.onPartial(({ text }) => micCible?.direct((micTexte + ' ' + text).replace(/\s+/g, ' ').trim()));
   dict.onFinal(({ text }) => { micTexte = (micTexte + ' ' + text).replace(/\s+/g, ' ').trim(); micCible?.direct(micTexte); });
@@ -127,16 +140,17 @@ let passage = false, essai = 0;
 async function decrocher(neuf = false) {
   if (passage) return; passage = true; const suite = !neuf && ouvert && log.length && logSit === sit.id;
   if (!suite) { log = []; logSit = sit.id; ouvert = true; appelSecs = 0; noter(); compter('conv'); }
-  essai++; $('idees').textContent = ''; $('reponse').value = '';
+  essai++; autoMort = false; HL?.preparer(sit.id); $('idees').textContent = ''; $('reponse').value = '';
   if (!suite) repondre(); else { statut('Ton appel est resté là. Continue quand tu veux.'); }
   if (scene && vue !== 'accueil') { $('voile').classList.add('ferme'); await attendre(300); if (vue === 'situations' || vue === 'bilan') { montrer('accueil'); scene.rue(); document.body.classList.add('monte'); $('voile').classList.remove('ferme'); } }
   if (scene) { document.body.classList.add('monte'); scene.decroche(); await attendre(1250); $('voile').classList.add('ferme'); await attendre(430); }
   document.body.classList.remove('monte'); montrer('appel'); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; scene?.salle(sit.id); image2D('appel'); reprendreActu(); dessinerFil(); quiParle();
   $('voile').classList.remove('ferme'); passage = false; (dict ? $('micro') : $('reponse')).focus({ preventScroll: true });
+  const der = log.at(-1); if (suite && oral() && der?.role === 'ai' && !occupe) dire(der.text, undefined, der.qui);
 }
 $('decrocher').onclick = () => decrocher(); $('neuf').onclick = () => decrocher(true);
 function quitter() {
-  essai++; ctl?.abort(); const c = micCible; micCible = null;
+  essai++; clearTimeout(pauseT); ctl?.abort(); const c = micCible; micCible = null; if (c === cibleAppel) cibleAppel.ranger();
   if (c && micTexte) { log.push({ role: 'me', text: micTexte }); compter('said'); }
   if (micVif) dict.stop().catch(() => { }); taire(); occuper(false); noter();
 }
@@ -167,14 +181,14 @@ async function trouverActu(moi) {
 const reprendreActu = () => { if (tele() && log.length) { actu ||= HL ? FIXE : boite.get('actu', null) || FIXE; sujet = Math.min(log.findLast(m => m.role === 'ai')?.s ?? 0, actu.sujets.length - 1); } $('sommaire').open = false; sommaire(); };
 function sommaire() {
   const s = $('sommaire'); s.hidden = !tele() || !actu; if (s.hidden) return; $('somTitre').textContent = `Au sommaire : ${actu.sujets[sujet]?.titre || ''}`; scene?.titre(actu.sujets[sujet]?.title); const L = $('somListe'); L.textContent = ''; L.append(el('p', '', `Infos vérifiées le ${dateFr(actu.jour)}.` + (HL ? ' Elles sont écrites avec l’application.' : '')));
-  actu.sujets.forEach((x, i) => { const d = el('div', 'sujet'), o = el('div', 'outils'), u = el('ul'); u.lang = 'en'; x.faits.forEach(f => u.append(el('li', '', f))); x.sources.forEach(([n, h]) => { const a = el('a', 'lien', n); a.href = h; a.target = '_blank'; a.rel = 'noopener noreferrer'; o.append(a); }); const b = el('button', 'verre', i === sujet ? 'Reprendre ce sujet' : 'En parler'); b.onclick = () => { if (occupe || micVif || passage) { statut('Attends la fin de la réplique.'); return; } $('sommaire').open = false; $('idees').textContent = ''; taire(); repondre(i); }; o.prepend(b); d.append(el('strong', '', x.titre), u, o); L.append(d); });
+  actu.sujets.forEach((x, i) => { const d = el('div', 'sujet'), o = el('div', 'outils'), u = el('ul'); u.lang = 'en'; x.faits.forEach(f => u.append(el('li', '', f))); x.sources.forEach(([n, h]) => { const a = el('a', 'lien', n); a.href = h; a.target = '_blank'; a.rel = 'noopener noreferrer'; o.append(a); }); const b = el('button', 'verre', i === sujet ? 'Reprendre ce sujet' : 'En parler'); b.onclick = async () => { if (micVif && oral()) await couper(); if (occupe || micVif || passage) { statut('Attends la fin de la réplique.'); return; } $('sommaire').open = false; $('idees').textContent = ''; taire(); repondre(i); }; o.prepend(b); d.append(el('strong', '', x.titre), u, o); L.append(d); });
 }
 
 /* ---------- conversation ---------- */
 let occupe = false, ctl = null, direct = null;
 const statut = (t, err) => { $('statut').textContent = t; $('statut').classList.toggle('err', !!err); };
 function occuper(b) { occupe = b; for (const i of ['envoyer', 'aide', 'pasDire']) $(i).disabled = b; $('micro').disabled = b && !micVif; quiParle(); }
-function montrerMicro() { if (vue === 'repete' && !micVif) repete(); $('micro').hidden = dictVu && !dict; if (dictVu && !dict) $('reponse').placeholder = 'Tape ta réponse en anglais'; }
+function montrerMicro() { montrerOral(); if (vue === 'repete' && !micVif) repete(); $('micro').hidden = dictVu && !dict; if (dictVu && !dict) $('reponse').placeholder = 'Tape ta réponse en anglais'; }
 const nomQui = () => tele() && orateur || sit.qui;
 function quiParle() {
   const q = $('qui'), v = micVif ? 'moi' : elleParle ? 'elle' : ''; q.className = v; q.textContent = micVif ? 'Tu parles' : elleParle ? `${nomQui()} parle` : occupe ? `${sit.qui} réfléchit…` : 'À toi'; scene?.parle(v || null);
@@ -187,6 +201,7 @@ Rules for "reply":
 - Stay in character. Speak naturally, like a real person, at ${lv} difficulty (A2: short simple sentences and very common words; B1: everyday vocabulary; B2: natural with some idioms; C1/C2: fully native, fast, idiomatic).
 - 1 to 3 sentences, always end with ONE question that makes the learner talk.
 - If the learner writes in French, gently answer in English and help them say it in English.
+- Write the way people really talk: contractions, short reactions ("Oh, nice!", "Really?", "Hmm, okay."), varied openings, never a list. React to what they said before you ask.
 - Never write French in "reply". No emojis, no stage directions.
 Rules for "fix" (about the learner's LAST message only; null on the first turn or if it already sounded natural):
 - "better": the learner's message as a native speaker would SAY it (spoken, natural, same meaning, same length roughly).
@@ -198,7 +213,7 @@ const normal = s => String(s).toLowerCase().replace(/['’‘]/g, '').replace(/%
 function debutReponse(t) { const m = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)("?)/.exec(t); if (!m) return null; try { return { t: JSON.parse('"' + m[1] + '"'), fini: !!m[2] }; } catch { return null; } }
 async function repondre(choix) {
   const moi = essai; occuper(true); statut(''); let ligne = null, dit = false, texte = '', role = null, change = false;
-  const lire = t => { if (dit || !prefs.autoplay) return; dit = true; const go = () => { if (moi !== essai) return; if (vue === 'appel' && !passage) dire(t, undefined, role?.qui); else setTimeout(go, 120); }; go(); };
+  const lire = t => { if (dit || !prefs.autoplay && !oral()) return; dit = true; const go = () => { if (moi !== essai) return; if (vue === 'appel' && !passage) dire(t, undefined, role?.qui); else setTimeout(go, 120); }; go(); };
   try {
     if (tele()) {
       actu = await trouverActu(moi); if (moi !== essai) return; const der = log.findLast(m => m.role === 'ai'), i0 = Math.min(der?.s ?? 0, actu.sujets.length - 1), debut = log.findIndex(m => m.role === 'ai' && m.s === i0);
@@ -219,7 +234,7 @@ async function repondre(choix) {
     if (der?.role === 'me' && r?.fix?.better && normal(r.fix.better) !== normal(der.text)) { der.fix = { better: String(r.fix.better), why_fr: String(r.fix.why_fr || '') }; neuf = der; }
     const mot = { role: 'ai', text: rep }; if (role) { if (r?.qui) role.qui = r.qui; if (r?.s != null) sujet = r.s; Object.assign(mot, { qui: role.qui, s: sujet }, role.pos && !HL && { pos: role.pos }, r?.k && { k: r.k, tr: r.tr }); } log.push(mot); if (role) sommaire(); noter(); dessinerFil(neuf); lire(rep);
     if (HL?.fini(sit, log)) { statut('L’appel est fini. Réponds si tu veux, puis raccroche pour voir ton bilan.'); return; }
-    statut(dict ? 'Appuie sur « Parler », réponds en anglais, puis appuie sur « J’ai fini ».' : dictVu ? 'Le micro n’est pas disponible ici. Tape ta réponse, ou dicte avec le micro de ton clavier.' : 'À toi.');
+    if (oral()) statut(HL && !autoMort ? 'Écoute, puis réponds à voix haute.' : 'Écoute, puis appuie sur « Parler ».'); else statut(dict ? 'Appuie sur « Parler », réponds en anglais, puis appuie sur « J’ai fini ».' : dictVu ? 'Le micro n’est pas disponible ici. Tape ta réponse, ou dicte avec le micro de ton clavier.' : 'À toi.');
   } catch (e) { if (moi !== essai) return; ligne?.remove(); if (e?.code !== 'cancelled') { statut(erreurIA(e?.code) + ' ', true); $('statut').append(lien('Réessayer', () => { if (!occupe) repondre(); })); } }
   finally { if (moi === essai) occuper(false); }
 }
@@ -252,22 +267,30 @@ function envoyer() {
 $('envoyer').onclick = envoyer;
 $('reponse').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); envoyer(); } });
 const cibleAppel = {
-  direct(t) { if (direct) { direct.querySelector('p').textContent = t; bas(); } },
+  direct(t) { guetter(t); if (direct) { direct.querySelector('p').textContent = t; bas(); } },
   etat(s) {
     const on = s === 'listening'; $('micro').classList.toggle('vif', on); $('micro').disabled = s === 'finishing'; $('microMot').textContent = on ? 'J’ai fini' : s === 'idle' ? 'Parler' : 'Un instant…';
-    if (on && !direct) { direct = el('div', 'tour direct'); const p = el('p'); p.lang = 'en'; direct.append(el('small', '', 'Je t’écoute'), p); $('texte').append(direct); bas(); statut('Parle. Tes mots s’affichent au fur et à mesure.'); }
+    if (on) { $('micro').classList.remove('attend'); autoDepart = false; guetter(micTexte); }
+    if (on && !direct) { direct = el('div', 'tour direct'); const p = el('p'); p.lang = 'en'; direct.append(el('small', '', 'Je t’écoute'), p); $('texte').append(direct); bas(); statut(oral() ? 'Parle. Quand tu fais une pause, j’envoie ta réponse.' : 'Parle. Tes mots s’affichent au fur et à mesure.'); }
     if (s === 'starting') statut('J’ouvre le micro…');
   },
+  ranger() { clearTimeout(pauseT); direct?.remove(); direct = null; $('micro').classList.remove('vif', 'attend'); $('micro').disabled = occupe; $('microMot').textContent = 'Parler'; },
   fini(t, raison) {
-    direct?.remove(); direct = null; $('micro').classList.remove('vif'); $('micro').disabled = false; $('microMot').textContent = 'Parler'; quiParle(); const voulu = raison === 'stopped' || raison === 'viewer_stopped';
-    if (t) { $('reponse').value = t; if (voulu) envoyer(); else statut('Vérifie ta phrase, puis appuie sur Envoyer.'); } else statut(voulu ? 'Je n’ai rien entendu. Parle un peu plus fort et réessaie.' : erreurMicro(raison), !voulu);
+    clearTimeout(pauseT); $('micro').classList.remove('attend');
+    if (autoDepart && !t && ['not_granted', 'unavailable', 'network'].includes(raison)) { autoDepart = false; autoMort = true; this.ranger(); quiParle(); $('micro').classList.add('attend'); statut('À toi : appuie sur « Parler » et réponds à voix haute.'); return; }   // l'iPhone peut exiger un geste
+    autoDepart = false; direct?.remove(); direct = null; $('micro').classList.remove('vif'); $('micro').disabled = false; $('microMot').textContent = 'Parler'; quiParle(); const voulu = raison === 'stopped' || raison === 'viewer_stopped' || raison === 'ended' && oral();
+    if (t) { $('reponse').value = t; if (voulu) envoyer(); else statut('Vérifie ta phrase, puis appuie sur Envoyer.'); } else statut(voulu ? oral() ? 'Je n’ai rien entendu. Appuie sur « Parler » quand tu es prêt.' : 'Je n’ai rien entendu. Parle un peu plus fort et réessaie.' : erreurMicro(raison), !voulu);
   }
 };
-$('micro').onclick = () => { if (occupe && !micVif) return; if (!dict) { statut('Le micro se prépare. Réessaie dans une seconde.'); return; } ecouter(cibleAppel); };
+// Tu préfères taper : le micro se ferme.
+$('reponse').addEventListener('input', () => { $('micro').classList.remove('attend'); if (micVif && micCible === cibleAppel) couper().then(() => statut('Micro fermé. Tape ta réponse, puis appuie sur Envoyer.')); });
+function montrerOral() { $('oral').hidden = dictVu && !dict || micMort; $('oral').setAttribute('aria-pressed', !!prefs.oral); $('oralMot').textContent = prefs.oral ? 'À l’oral : oui' : 'À l’oral : non'; }
+$('oral').onclick = async () => { prefs.oral = !prefs.oral; boite.set('prefs', prefs); montrerOral(); if (!prefs.oral) { await couper(); taire(); quiParle(); statut('Discussion à l’oral coupée. Appuie sur « Parler » ou tape ta réponse.'); return; } statut('Discussion à l’oral : une pause envoie ta réponse.'); if (!occupe && !elleParle) aToi(essai); };
+$('micro').onclick = () => { autoDepart = false; if (occupe && !micVif) return; if (!dict) { statut('Le micro se prépare. Réessaie dans une seconde.'); return; } ecouter(cibleAppel); };
 
 function idee(en, fr) { const d = el('div', 'idee'), b = el('b', '', en); b.lang = 'en'; const o = el('div', 'outils'); o.append(lien('Écouter', () => dire(en)), lien('Lent', () => dire(en, .75)), garder(en, fr)); d.append(b, el('span', '', fr), o); return d; }
 async function aider(attente, q, rendre, local) {
-  if (occupe || micVif) return; const moi = essai, box = $('idees'); occuper(true); box.textContent = ''; statut(attente);
+  if (micVif && oral()) await couper(); if (occupe || micVif) return; const moi = essai, box = $('idees'); occuper(true); box.textContent = ''; statut(attente);
   try { const r = await demander(q, {}, local); if (moi !== essai) return; rendre(r, box); bas(); } catch (e) { if (moi === essai) statut(erreurIA(e?.code), true); } finally { if (moi === essai) occuper(false); }
 }
 $('aide').onclick = () => {
@@ -358,11 +381,11 @@ $('rMicro').onclick = () => {
 };
 function noterPhrase(en, t) { const r = comparer(en, t), avant = meilleur(en); compter('said'); if (r.score > (avant ?? -1)) boite.set('best.' + en, r.score); allumer(r, true); listes();
       $('rScore').textContent = `${r.bons.size} ${pl(r.bons.size, 'mot reconnu', 'mots reconnus')} sur ${r.n}, soit ${r.score} %.` + (avant != null && r.score > avant ? ' Ton record.' : '') + (r.bons.size < r.n ? ' Appuie sur un mot éteint pour l’écouter lentement.' : ' Tout est allumé.'); }
-function sansMicro(c) { if (c === 'unavailable') micMort = true; if (vue === 'repete') { $('rDicte').hidden = false; $('rMicro').hidden = micMort; } }
+function sansMicro(c) { if (c === 'unavailable') { micMort = true; montrerOral(); } if (vue === 'repete') { $('rDicte').hidden = false; $('rMicro').hidden = micMort; } }
 $('rDicte')?.addEventListener('submit', e => { e.preventDefault(); const t = $('rDit').value.trim(); if (!t) { $('rScore').textContent = 'Dicte ou tape la phrase dans la case.'; $('rDit').focus(); return; } $('rDit').value = ''; $('rDit').blur(); noterPhrase(phraseIci()[0], t); });
 function finMicroR() { $('rMicro').classList.remove('vif'); $('rMicro').disabled = false; $('rMicroMot').textContent = 'Répéter'; }
 function couperMicro() { if (micCible) { micCible = null; finMicroR(); } if (micVif) dict.stop().catch(() => { }); taire(); }
-function direListe(l) { if (!l.length || micVif) return; if (tts) { tts.speak(l.map(t => ({ text: t, language: 'en' })), { rate: vitesse(), voice: 'airy' }).catch(() => message('La voix ne répond pas. Réessaie dans un instant.')); return; } try { speechSynthesis.cancel(); l.forEach(t => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = vitesse(); speechSynthesis.speak(u); }); } catch { } }
+function direListe(l) { if (!l.length || micVif) return; if (tts) { tts.speak(l.map(t => ({ text: t, language: 'en' })), { rate: vitesse(), voice: prefs.voix, qui: 'modele' }).catch(e => e?.code !== 'stopped' && message('La voix ne répond pas. Réessaie dans un instant.')); return; } try { speechSynthesis.cancel(); l.forEach(t => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = vitesse(); speechSynthesis.speak(u); }); } catch { } }
 $('supprimer').onclick = () => { const n = pq, v = perso[n]; if (!v) return; delete perso[n]; boite.set('custom', perso); prendre(Object.keys(PAQUETS)[0]); message('Paquet supprimé', () => { perso[n] = v; boite.set('custom', perso); prendre(n); }); };
 $('gen').onsubmit = async e => {
   e.preventDefault(); const theme = $('genTheme').value.trim(), st = $('genStatut'); if (!theme) { st.textContent = HL ? 'Donne un nom à ton paquet.' : 'Écris un thème d’abord.'; $('genTheme').focus(); return; }
@@ -386,7 +409,8 @@ $('eNiveau').onclick = () => { prefs.level = station; boite.set('prefs', prefs);
 const ouvrir = d => { const m = $('mot'); d.showModal(); d.append(m); d.onclose = () => { document.body.append(m); if (vue === 'appel') dessinerFil(); }; d.onclick = e => { if (e.target === d) d.close(); }; };
 $('nReglages').onclick = () => ouvrir($('dReglages'));
 function pilules(id, cle, l) { for (const [v, t] of l) { const a = el('label', 'pil'), i = el('input'); i.type = 'radio'; i.name = cle; i.value = v; i.id = cle + '-' + v.replace('.', '-'); i.checked = prefs[cle] === v; i.onchange = () => { prefs[cle] = v; boite.set('prefs', prefs); if (vue === 'chemin') { station = prefs.level; cheminEcran(); } }; a.append(i, el('span', '', t)); $(id).append(a); } }
-pilules('niveaux', 'level', ['A2', 'B1', 'B2', 'C1', 'C2'].map(x => [x, x])); pilules('vitesses', 'speed', [['0.8', 'Lente'], ['0.9', 'Posée'], ['1', 'Normale'], ['1.15', 'Rapide']]);
+pilules('niveaux', 'level', ['A2', 'B1', 'B2', 'C1', 'C2'].map(x => [x, x])); pilules('vitesses', 'speed', [['0.8', 'Lente'], ['0.9', 'Posée'], ['1', 'Normale'], ['1.15', 'Rapide']]); pilules('pauses', 'pause', [['2', '2 secondes'], ['3', '3 secondes'], ['5', '5 secondes']]);
+if (HL) $('voixChoix').hidden = true; else { pilules('voixChoix', 'voix', [['buttery', 'Voix 1'], ['airy', 'Voix 2'], ['glassy', 'Voix 3'], ['rounded', 'Voix 4']]); $('voixChoix').addEventListener('change', () => dire('Hi! It’s good to hear you. So, how was your day?')); }
 for (const k of ['fixes', 'autoplay']) { $(k).checked = prefs[k]; $(k).onchange = () => { prefs[k] = $(k).checked; boite.set('prefs', prefs); if (k === 'autoplay' && !prefs[k]) taire(); }; }
 
 /* ---------- 3D : chargée après le texte ; sinon, une image fixe ---------- */
@@ -403,9 +427,13 @@ async function trois() {
 }
 let scene3 = null; $('anime').checked = veut3D(); $('anime').onchange = () => { prefs.anime = $('anime').checked; boite.set('prefs', prefs); trois(); };
 
-/* ---------- version GitHub : sauvegarde par fichier, installation ---------- */
+/* ---------- sauvegarde par fichier ; reprise et installation dans la version GitHub ---------- */
+const depot = HL ? null : use('downloads');
+$('exporter').onclick = async () => { const d = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('su.')) d[k] = localStorage.getItem(k); } const nom = `speak-up-${jour()}.json`, texte = JSON.stringify({ site: 'Speak Up', donnees: d }), note = t => { $('sauveNote').textContent = t; };
+  if (!Object.keys(d).length) { note('Rien à enregistrer : aucune progression dans ce navigateur.'); return; }
+  if (!HL) { $('exporter').disabled = true; note('Je prépare ton fichier…'); try { const dl = await depot; if (!dl) throw 0; await dl.save({ filename: nom, data: texte }); note(`Fichier enregistré : ${nom}`); } catch { note('Le fichier n’a pas été enregistré. Appuie encore, puis accepte l’enregistrement.'); } $('exporter').disabled = false; return; }
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([texte], { type: 'application/json' })); a.download = nom; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); note('Fichier enregistré.'); };
 if (HL) {
-  $('exporter').onclick = () => { const d = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('su.')) d[k] = localStorage.getItem(k); } const a = el('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ site: 'Speak Up', donnees: d })], { type: 'application/json' })); a.download = `speak-up-${jour()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); $('sauveNote').textContent = 'Fichier enregistré.'; };
   let recu = null; $('importer').onclick = () => $('fichier').click();
   $('fichier').onchange = async () => { const f = $('fichier').files[0]; $('fichier').value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); const l = Object.entries(d.donnees || {}).filter(([k, v]) => k.startsWith('su.') && typeof v === 'string'); l.forEach(([, v]) => JSON.parse(v)); if (d.site !== 'Speak Up' || !l.length) throw 0; recu = l; $('remplacer').hidden = false; $('sauveNote').textContent = 'Ce fichier va remplacer la progression de cet appareil.'; } catch { recu = null; $('remplacer').hidden = true; $('sauveNote').textContent = 'Ce fichier ne vient pas de Speak Up.'; } };
   $('remplacer').onclick = () => { if (!recu) return; Object.keys(localStorage).filter(k => k.startsWith('su.')).forEach(k => localStorage.removeItem(k)); recu.forEach(([k, v]) => localStorage.setItem(k, v)); location.reload(); };
