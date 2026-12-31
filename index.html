@@ -63,7 +63,7 @@
       </div>
       <div id="installer"><h2>Mets-la sur ton téléphone</h2><p>Sur iPhone, ouvre cette page dans Safari, touche Partager, puis « Sur l’écran d’accueil ».</p></div>
       <div id="sauver"><h2>Ta sauvegarde</h2><p>Ta progression reste sur cet appareil. Un fichier te permet de la garder ou de la passer sur un autre.</p><div class="rang"><button class="gris" id="exporter">Enregistrer un fichier</button><button class="gris" id="importer">Reprendre un fichier</button><button class="noir" id="remplacer" hidden>Remplacer ma progression</button></div><input id="fichier" type="file" accept="application/json,.json" hidden><p id="sauveNote" role="status"></p></div>
-      <footer>Les conversations suivent des dialogues écrits à l’avance, sans intelligence artificielle. Quand tu utilises le micro, ton navigateur peut envoyer ta voix à son fabricant (Apple ou Google) pour la transformer en texte. Tous les objets en 3D sont dessinés en code pour ce site. Moteur 3D : three.js (licence MIT). Police : Cabin, de Pablo Impallari (licence OFL). Ta progression reste dans ce navigateur.</footer>
+      <footer>Les conversations suivent des dialogues écrits à l’avance, sans intelligence artificielle. Leurs voix sont fabriquées par ordinateur avec Kokoro (licence Apache 2.0). Quand tu utilises le micro, ton navigateur peut envoyer ta voix à son fabricant (Apple ou Google) pour la transformer en texte. Tous les objets en 3D sont dessinés en code pour ce site. Moteur 3D : three.js (licence MIT). Police : Cabin, de Pablo Impallari (licence OFL). Ta progression reste dans ce navigateur.</footer>
     </div>
   </section>
 </main>
@@ -154,7 +154,7 @@
 <main id="appel" class="vue" hidden>
   <div class="scene">
     <div class="repere decor" data-repere="decor" tabindex="0" role="group" aria-label="Décor en 3D. Flèches gauche et droite pour le tourner."></div>
-    <div class="etiquette"><strong id="lieu"></strong><span id="mission"></span><button class="lien" id="recommencer">Recommencer</button></div>
+    <div class="etiquette"><strong id="lieu"></strong><span id="mission"></span><div class="actions"><button class="lien" id="recommencer">Recommencer</button><button class="lien" id="oral" aria-pressed="true"><span id="oralMot">À l’oral : oui</span></button></div></div>
     <button class="repere combine" data-repere="combine" id="combine" aria-label="Raccrocher et voir mon bilan" title="Raccrocher"></button>
     <p id="qui" role="status"></p>
   </div>
@@ -193,7 +193,9 @@
 <dialog id="dReglages" aria-labelledby="tR"><form method="dialog">
   <div class="tete"><h2 id="tR">Réglages</h2><button class="gris" value="ok">Fermer</button></div>
   <fieldset id="niveaux"><legend>Ton niveau</legend></fieldset>
+  <fieldset id="voixChoix"><legend>Voix (touche pour écouter)</legend></fieldset>
   <fieldset id="vitesses"><legend>Vitesse de la voix</legend></fieldset>
+  <fieldset id="pauses"><legend>Discussion à l’oral : silence avant d’envoyer ta réponse</legend></fieldset>
   <label class="coche"><input type="checkbox" id="fixes"><span>Me montrer une autre façon de répondre</span></label>
   <label class="coche"><input type="checkbox" id="autoplay"><span>Lire les réponses à voix haute</span></label>
   <label class="coche"><input type="checkbox" id="anime"><span>Décors 3D animés<small id="animeNote"></small></span></label>

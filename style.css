@@ -135,6 +135,11 @@ body:not([data-vue=appel]){padding-bottom:calc(55px + var(--b))}.bas{padding-bot
 @media(max-width:360px){.saisie .blanc,#micro{padding:0 12px}.saisie textarea{padding-inline:10px}}
 .explique .blanc{flex:none}
 
+/* Discussion à l'oral */
+.actions{display:flex;flex-wrap:wrap;gap:0 20px}.etiquette .actions span{display:inline;color:inherit;margin:0}
+#micro.attend{animation:attend 1.4s ease-in-out infinite}@keyframes attend{50%{box-shadow:0 0 0 9px rgba(213,22,28,.35)}}
+/* Sauvegarde */
+#sauver{margin-top:44px}#sauver p{max-width:60ch;margin:8px 0 14px}
 /* Plateau télé */
 #sommaire{flex:none;border-bottom:1px solid #22304f}#sommaire summary{cursor:pointer;min-height:48px;display:flex;align-items:center;gap:10px;padding:0 26px;font-weight:600;color:#fff}#sommaire summary::-webkit-details-marker{display:none}#sommaire summary::after{content:'';flex:none;width:9px;height:9px;margin:-5px 4px 0 auto;border:solid var(--gris);border-width:0 2px 2px 0;transform:rotate(45deg)}#sommaire[open] summary::after{transform:rotate(225deg);margin-top:4px}
 #somTitre{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#somListe{max-height:44vh;overflow:auto;padding:0 26px 14px}#somListe>p{color:var(--gris);font-size:16px}.sujet{padding:14px 0;border-top:1px solid #22304f}.sujet strong{font-size:19px}.sujet ul{margin:6px 0 10px;padding-left:20px;color:#d5def0;font-size:17px;line-height:1.45}.sujet .outils{align-items:center}
