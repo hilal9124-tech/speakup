@@ -87,6 +87,7 @@ export const DIALOGUES = {
     ["Good. One last thing: what's your target for next quarter?", "Bien. Une dernière chose : c'est quoi votre objectif pour le prochain trimestre ?", [["We're aiming for fifteen percent growth.", "On vise quinze pour cent de croissance."], ["Our goal is to keep every customer.", "Notre objectif est de garder tous les clients."]]]]
 };
 export const FIN = {
+  Direct: ["That's all for tonight. What a great debate! Thank you for being with us.", "C'est tout pour ce soir. Quel beau débat ! Merci d'avoir été avec nous."],
   Vie: ["It was really nice talking to you. Take care!", "C'était vraiment sympa de discuter avec toi. Prends soin de toi !"],
   Business: ["Thank you for your time. Have a good day!", "Merci pour votre temps. Bonne journée !"]
 };

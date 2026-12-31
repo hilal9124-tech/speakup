@@ -219,4 +219,36 @@ Object.assign(D, {
   }
 });
 
+// Le plateau télé : bureau en arc, mur d'écrans, projecteurs, caméras et panier. Aucun logo de chaîne.
+D.plateau = g => {
+  const noir = mat(0x12161f, .45, .3), blanc = lum(0xdfe9ff), rouge = lum(0xff3b36), bleu = lum(0x4f8dff);
+  const sol = canvasTex(1024, 1024, (c, W) => { c.fillStyle = '#101b36'; c.fillRect(0, 0, W, W); c.strokeStyle = 'rgba(150,185,255,.55)'; c.lineWidth = 7; c.beginPath(); c.arc(W * .5, W * .42, 400, 0, 7); c.stroke(); c.strokeStyle = 'rgba(255,75,70,.8)'; c.beginPath(); c.arc(W * .5, W * .42, 445, 0, 7); c.stroke(); });
+  piece(g, { mur: mat(0x1c3470, .65), mur2: mat(0x223d80, .65), sol: new T.MeshStandardMaterial({ map: sol, roughness: .22, metalness: .25 }) });
+  // Écran géant : il affiche le sujet du débat.
+  const W = 1024, H = 500, toile = document.createElement('canvas'); toile.width = W; toile.height = H; const tx = new T.CanvasTexture(toile); tx.colorSpace = T.SRGBColorSpace; tx.anisotropy = 4;
+  g.userData.titre = t => { const c = toile.getContext('2d'), d = c.createLinearGradient(0, 0, W, H); d.addColorStop(0, '#16336e'); d.addColorStop(1, '#0a1531'); c.fillStyle = d; c.fillRect(0, 0, W, H);
+    c.strokeStyle = 'rgba(120,165,255,.28)'; c.lineWidth = 5; c.beginPath(); c.arc(W * .84, H * .5, 230, 0, 7); c.moveTo(W * .84 - 230, H * .5); c.lineTo(W * .84 + 230, H * .5); c.moveTo(W * .84, H * .5 - 230); c.lineTo(W * .84, H * .5 + 230); c.stroke();
+    c.fillStyle = '#d5161c'; c.fillRect(56, 54, 126, 54); c.fillStyle = '#fff'; c.font = '700 36px Cabin'; c.textBaseline = 'alphabetic'; c.fillText('LIVE', 81, 94); c.fillStyle = '#b9ccf5'; c.font = '600 36px Cabin'; c.fillText('Basketball debate', 208, 94);
+    let n = 104, l; const mots = String(t || 'Your opinion matters').split(' '); do { c.font = `700 ${n}px Cabin`; l = ['']; for (const m of mots) { const e = (l.at(-1) + ' ' + m).trim(); if (c.measureText(e).width > W - 130 && l.at(-1)) l.push(m); else l[l.length - 1] = e; } n -= 6; } while ((l.length > 2 || l.some(x => c.measureText(x).width > W - 110)) && n > 50); c.fillStyle = '#fff'; l.slice(0, 3).forEach((x, i) => c.fillText(x, 56, 236 + i * (n + 12))); tx.needsUpdate = true; };
+  g.userData.titre(); { const w = 3.0, h = w * H / W; B(g, noir, w + .1, h + .1, .06, .1, 1.18, -2.15); const p = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map: tx })); p.position.set(.1, 1.18 + .05 + h / 2, -2.115); g.add(p); const a = halo(0x4f7dff, 4, .26); a.position.set(.1, 1.9, -1.8); g.add(a); }
+  // Bandes de lumière au mur, et panneaux verticaux à gauche.
+  B(g, rouge, 4.3, .035, .02, 0, 1.02, -2.185, 0, .008); B(g, blanc, 4.3, .018, .02, 0, .94, -2.185, 0, .006); B(g, rouge, .02, .035, 4.3, -2.185, 1.02, 0, 0, .008); B(g, blanc, .02, .018, 4.3, -2.185, .94, 0, 0, .006);
+  for (let i = 0; i < 5; i++) { B(g, mat(0x182a55, .5), .05, 1.5, .5, -2.17, 1.18, -1.55 + i * .74); B(g, i % 2 ? rouge : bleu, .02, 1.3, .035, -2.13, 1.28, -1.75 + i * .74, 0, .008); }
+  // Estrade et bureau en arc.
+  C(g, mat(0x1a2a52, .35, .2), 1.86, 1.9, .07, .1, 0, -.35, 64); { const t = M(g, new T.TorusGeometry(1.88, .014, 8, 90), rouge, .1, .075, -.35); t.rotation.x = Math.PI / 2; }
+  const arc = (r1, r2, h, m, y) => { const s = new T.Shape(); s.absarc(0, 0, r2, Math.PI * 1.06, Math.PI * 1.94, false); s.absarc(0, 0, r1, Math.PI * 1.94, Math.PI * 1.06, true); const o = new T.ExtrudeGeometry(s, { depth: h, bevelEnabled: false, curveSegments: 48 }); o.rotateX(-Math.PI / 2); return M(g, o, m, .1, y, -.62); };
+  arc(1.08, 1.30, .66, mat(0xb3181d, .35), .09); arc(.86, 1.38, .05, mat(0xf1f4fa, .2), .75); arc(1.295, 1.315, .03, blanc, .60); arc(1.295, 1.315, .03, blanc, .20);
+  for (const [x, z, r] of [[-.62, .20, .25], [.38, .42, -.1], [1.0, .12, -.6]]) { B(g, mat(0xfdfaf2), .2, .008, .27, x, .80, z, r, .003); C(g, mat(0xdfe8ee, .1), .032, .028, .1, x + .19, .80, z - .1); }
+  for (const x of [-.45, .2]) { C(g, noir, .035, .04, .02, x, .80, .18); const t = C(g, noir, .005, .005, .2, x, .81, .16, 8); t.rotation.x = -.35; M(g, new T.SphereGeometry(.02, 12, 10), noir, x, 1.0, .125); }
+  chaise(g, 1.08, -.55, -2.5, 0xe9eef8, 0x2a3140);                                             // ta place, libre
+  // Panier, ballon, caméras, projecteurs.
+  const ballon = (x, y, z, r) => M(g, new T.SphereGeometry(r, 32, 24), new T.MeshStandardMaterial({ roughness: .75, map: canvasTex(512, 256, (c, w, h) => { c.fillStyle = '#d2691e'; c.fillRect(0, 0, w, h); c.strokeStyle = '#1b120d'; c.lineWidth = 6; c.beginPath(); c.moveTo(0, h / 2); c.lineTo(w, h / 2); for (const u of [0, .25, .5, .75, 1]) { c.moveTo(u * w, 0); c.lineTo(u * w, h); } c.stroke(); }) }), x, y, z, .5);
+  C(g, noir, .19, .23, .07, -1.72, 0, -1.72); C(g, noir, .03, .03, 1.62, -1.72, .05, -1.72, 14); B(g, mat(0xf1f4fa, .3), .72, .46, .03, -1.66, 1.5, -1.62, .72); { const a = M(g, new T.TorusGeometry(.12, .012, 10, 32), mat(0xe2531d, .4), -1.55, 1.56, -1.49); a.rotation.x = Math.PI / 2; const f = M(g, new T.CylinderGeometry(.118, .07, .2, 14, 3, true), new T.MeshBasicMaterial({ color: 0xffffff, wireframe: true, transparent: true, opacity: .6 }), -1.55, 1.45, -1.49); f.castShadow = false; }
+  C(g, mat(0xf1f4fa, .25), .13, .16, .5, -1.62, 0, 1.0); ballon(-1.62, .62, 1.0, .13);
+  const camera = (x, z, ry) => { const o = new T.Group(); o.position.set(x, 0, z); o.rotation.y = ry; g.add(o); for (let i = 0; i < 3; i++) { const a = i * 2.094, p = C(o, noir, .014, .014, .98, Math.cos(a) * .15, 0, Math.sin(a) * .15, 8); p.rotation.set(-Math.sin(a) * .32, 0, Math.cos(a) * .32); } B(o, noir, .22, .22, .42, 0, .96, 0, 0, .03); const l = C(o, mat(0x05070c, .15, .4), .075, .085, .16, 0, .99, -.28, 24); l.rotation.x = Math.PI / 2; B(o, mat(0x2a3140, .5), .16, .12, .03, 0, 1.19, .1); M(o, new T.SphereGeometry(.022, 12, 10), rouge, .07, 1.21, -.17); };
+  camera(-.45, 1.82, .18); camera(1.92, .95, 1.0);
+  for (const [x, z] of [[-1.2, -1.98], [-.33, -1.98], [.53, -1.98], [1.4, -1.98]]) { const s = C(g, noir, .06, .10, .17, x, 2.92, z, 20); s.rotation.x = -.35; const h = halo(0xffe2b0, .8, .6); h.position.set(x, 2.92, z + .1); g.add(h); } { const p = C(g, noir, .02, .02, 3.6, 0, 0, 0, 10); p.rotation.z = Math.PI / 2; p.position.set(.1, 3.12, -1.98); }
+  const a = perso(g, -.52, .46, -.62, .22, { corps: 0x2f5fc4, assis: true, cheveux: 0x15100e, peau: 0x8a5a3c }), b = perso(g, .36, .46, -.72, -.02, { corps: 0xe9eef8, assis: true, cheveux: 0x6b3a22, peau: 0xe0ac82, chignon: true }); for (const o of [a, b]) o.scale.setScalar(1.14); g.userData.persos = [a, b]; return b;
+};
+
 export function decor(id) { const g = new T.Group(); const perso = D[LIEU[id]](g); g.userData.perso = perso; return g; }

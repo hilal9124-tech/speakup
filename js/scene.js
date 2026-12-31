@@ -120,6 +120,7 @@ export async function monter(canvas, api) {
     porte(o) { E.porte = o ? 1 : 0; }, lumiere(k) { E.lit = k; }, parle(q) { E.voix = q === 'elle' ? 1 : 0; E.moi = q === 'moi' ? 1 : 0; },
     decroche() { E.porte = 1; E.comb = 1; setTimeout(() => { if (E.comb) E.zoom = 1; }, 380); },
     salle(id) { const k = LIEU[id]; if (salle) plateau.remove(salle); salle = lieux[k] ||= decor(id); plateau.add(salle); montre('salle'); E.az = .62; E.azC = 1.15; },
+    orateur(i) { const l = salle?.userData.persos; if (!l) return; salle.userData.perso.userData.bouche.scale.y = .22; salle.userData.perso = l[i] || l[0]; }, titre(t) { salle?.userData.titre?.(t); },
     rue() { montre('rue'); E.zoom = E.zoomC = E.comb = E.combC = 0; E.voix = E.moi = 0; },
     fil() { objet('fil'); montre('fil'); }, livre(p) { const k = objet('livre').pages(p); montre('livre'); return k; }, tourner(n) { faits.livre?.aller(n); }, chemin(a, b) { objet('ligne').etat(a, b); if (E.mode !== 'ligne') montre('ligne'); },
     raccroche() { montre('rue'); E.zoomC = .8; E.zoom = 0; E.combC = 1; E.comb = 0; E.voix = E.moi = 0; setTimeout(() => { if (!E.comb) E.porte = 0; }, 900); },

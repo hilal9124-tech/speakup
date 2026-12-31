@@ -1,5 +1,6 @@
 import { SITUATIONS, LIEU } from './donnees.js';
 import { PAQUETS } from './paquets.js';
+import { CHRONIQUEURS, FIXE, chercherActu, lireActu, tirer, reglesPlateau, aidePlateau } from './plateau.js';
 // Version GitHub, sans IA : dialogues écrits, voix et micro du navigateur. Absent dans la version Claude.
 const HL = window.__sansIA ? await import('./partenaire.js') : null;
 
@@ -44,9 +45,10 @@ const pretIA = use('sample').then(s => sample = s);
 use('tts').then(t => { tts = t; t?.onState(({ state }) => { elleParle = state === 'speaking'; quiParle(); }); });
 use('dictation').then(d => { dict = d; dictVu = true; if (d) brancherMicro(); montrerMicro(); });
 const vitesse = () => parseFloat(prefs.speed) || .9;
-function dire(t, r = vitesse()) {
+function dire(t, r = vitesse(), qui) {
   if (!t || micVif) return;                                     // jamais pendant que tu parles
-  if (tts) { tts.speak(t, { language: 'en', rate: r, voice: 'airy' }).catch(e => { if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); }); return; }
+  const ch = CHRONIQUEURS[qui]; if (ch) { orateur = qui; scene?.orateur(ch.i); quiParle(); }
+  if (tts) { tts.speak(t, { language: 'en', rate: r, voice: ch?.voix || 'airy' }).catch(e => { if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); }); return; }
   try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = r; u.onstart = () => { elleParle = true; quiParle(); }; u.onend = u.onerror = () => { elleParle = false; quiParle(); }; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { }
 }
 function taire() { try { tts?.stop()?.catch?.(() => { }); } catch { } try { speechSynthesis.cancel(); } catch { } elleParle = false; }
@@ -102,13 +104,13 @@ function accueil() {
 /* ---------- choisir une situation : douze maquettes ---------- */
 const image2D = v => { $(v).querySelector('.scene').style.backgroundImage = `url(img/${LIEU[sit.id]}.webp)`; };
 function situations() {
-  const box = $('bottin'); if (!box.children.length) for (const [k, titre] of [['Vie', 'La vie de tous les jours'], ['Business', 'Le business']]) {
+  const box = $('bottin'); if (!box.children.length) for (const [k, titre] of [['Direct', 'Le plateau télé'], ['Vie', 'La vie de tous les jours'], ['Business', 'Le business']]) {
     box.append(el('h2', '', titre)); const d = el('div', 'rangee');
     for (const s of SITUATIONS.filter(s => s.k === k)) { const b = el('button', 'maquette'), i = el('img'); b.setAttribute('role', 'radio'); b.dataset.id = s.id; i.src = `img/mini-${LIEU[s.id]}.webp`; i.alt = ''; i.width = 260; i.height = 200; i.loading = 'lazy'; b.append(i, el('span', '', s.fr)); b.onclick = () => choisir(s); d.append(b); }
     box.append(d);
   }
   box.querySelectorAll('.maquette').forEach(b => { const on = b.dataset.id === sit.id; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; });
-  const suite = ouvert && log.length && logSit === sit.id; $('sNom').textContent = sit.fr; $('sMission').textContent = sit.mission; $('decrocher2').textContent = suite ? "Reprendre l'appel" : 'Décrocher'; image2D('situations'); scene?.salle(sit.id);
+  const suite = ouvert && log.length && logSit === sit.id; $('sNom').textContent = sit.fr; $('sMission').textContent = sit.mission; $('decrocher2').textContent = suite ? "Reprendre l'appel" : 'Décrocher'; image2D('situations'); scene?.salle(sit.id); if (tele()) scene?.titre(((HL ? null : boite.get('actu', null)) || FIXE).sujets?.[0]?.title);
 }
 function choisir(s, foyer = true) { sit = s; boite.set('scen', s.id); situations(); const b = document.querySelector(`.maquette[data-id=${s.id}]`); if (foyer) b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'nearest', inline: 'center' }); }
 const ordre = () => [...document.querySelectorAll('.maquette')].map(b => SITUATIONS.find(s => s.id === b.dataset.id)), voisin = p => { const l = ordre(); return l[(l.indexOf(sit) + p + l.length) % l.length]; };
@@ -129,7 +131,7 @@ async function decrocher(neuf = false) {
   if (!suite) repondre(); else { statut('Ton appel est resté là. Continue quand tu veux.'); }
   if (scene && vue !== 'accueil') { $('voile').classList.add('ferme'); await attendre(300); if (vue === 'situations' || vue === 'bilan') { montrer('accueil'); scene.rue(); document.body.classList.add('monte'); $('voile').classList.remove('ferme'); } }
   if (scene) { document.body.classList.add('monte'); scene.decroche(); await attendre(1250); $('voile').classList.add('ferme'); await attendre(430); }
-  document.body.classList.remove('monte'); montrer('appel'); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; scene?.salle(sit.id); image2D('appel'); dessinerFil(); quiParle();
+  document.body.classList.remove('monte'); montrer('appel'); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; scene?.salle(sit.id); image2D('appel'); reprendreActu(); dessinerFil(); quiParle();
   $('voile').classList.remove('ferme'); passage = false; (dict ? $('micro') : $('reponse')).focus({ preventScroll: true });
 }
 $('decrocher').onclick = () => decrocher(); $('neuf').onclick = () => decrocher(true);
@@ -150,13 +152,32 @@ $('rappeler').onclick = async () => { essai++; ctl?.abort(); decrocher(true); };
 $('reprendre').onclick = () => { essai++; ctl?.abort(); sit = SITUATIONS.find(s => s.id === logSit) || sit; ouvert = true; noter(); decrocher(); };
 $('recommencer').onclick = () => { quitter(); log = []; logSit = sit.id; ouvert = true; appelSecs = 0; noter(); compter('conv'); $('idees').textContent = ''; dessinerFil(); repondre(); };
 
+/* ---------- plateau télé : l'actu NBA du jour ---------- */
+let actu = null, sujet = 0, orateur = null; const tele = () => sit.id === 'tv';
+const dateFr = j => new Date(j + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+// Infos cherchées sur le web une fois par jour, gardées dans ce navigateur. Sinon, celles écrites avec le site, avec leur date.
+async function trouverActu(moi) {
+  if (HL) return FIXE; if (actu && log.length) return actu; const g = boite.get('actu', null); if (g?.sujets?.length && g.jour === jour()) return g;   // un débat commencé garde ses infos
+  await pretIA; if (!sample) throw { code: 'absent' }; const lim = await sample.limits?.().catch(() => null); if (!lim?.webSearch) return FIXE;
+  const c = ctl = new AbortController(); let passer; const saut = new Promise(r => { passer = () => r(null); }), t = setTimeout(passer, 90000);
+  statut('Je cherche l’actu NBA du jour sur le web, une minute environ. '); $('statut').append(lien(`Commencer avec les infos du ${dateFr(FIXE.jour)}`, passer));
+  try { const r = await Promise.race([saut, sample.json(chercherActu(new Date().toDateString()), { webSearch: true, cache: false, modelTier: 'default', signal: c.signal })]); const a = r && lireActu(r, jour()); if (a) { boite.set('actu', a); return a; } if (moi === essai) message(`Infos du ${dateFr(FIXE.jour)}`); return FIXE; }
+  catch (e) { if (['not_granted', 'cancelled'].includes(e?.code)) throw e; return FIXE; } finally { clearTimeout(t); c.abort(); statut(''); }
+}
+const reprendreActu = () => { if (tele() && log.length) { actu ||= HL ? FIXE : boite.get('actu', null) || FIXE; sujet = Math.min(log.findLast(m => m.role === 'ai')?.s ?? 0, actu.sujets.length - 1); } $('sommaire').open = false; sommaire(); };
+function sommaire() {
+  const s = $('sommaire'); s.hidden = !tele() || !actu; if (s.hidden) return; $('somTitre').textContent = `Au sommaire : ${actu.sujets[sujet]?.titre || ''}`; scene?.titre(actu.sujets[sujet]?.title); const L = $('somListe'); L.textContent = ''; L.append(el('p', '', `Infos vérifiées le ${dateFr(actu.jour)}.` + (HL ? ' Elles sont écrites avec l’application.' : '')));
+  actu.sujets.forEach((x, i) => { const d = el('div', 'sujet'), o = el('div', 'outils'), u = el('ul'); u.lang = 'en'; x.faits.forEach(f => u.append(el('li', '', f))); x.sources.forEach(([n, h]) => { const a = el('a', 'lien', n); a.href = h; a.target = '_blank'; a.rel = 'noopener noreferrer'; o.append(a); }); const b = el('button', 'verre', i === sujet ? 'Reprendre ce sujet' : 'En parler'); b.onclick = () => { if (occupe || micVif || passage) { statut('Attends la fin de la réplique.'); return; } $('sommaire').open = false; $('idees').textContent = ''; taire(); repondre(i); }; o.prepend(b); d.append(el('strong', '', x.titre), u, o); L.append(d); });
+}
+
 /* ---------- conversation ---------- */
 let occupe = false, ctl = null, direct = null;
 const statut = (t, err) => { $('statut').textContent = t; $('statut').classList.toggle('err', !!err); };
 function occuper(b) { occupe = b; for (const i of ['envoyer', 'aide', 'pasDire']) $(i).disabled = b; $('micro').disabled = b && !micVif; quiParle(); }
 function montrerMicro() { if (vue === 'repete' && !micVif) repete(); $('micro').hidden = dictVu && !dict; if (dictVu && !dict) $('reponse').placeholder = 'Tape ta réponse en anglais'; }
+const nomQui = () => tele() && orateur || sit.qui;
 function quiParle() {
-  const q = $('qui'), v = micVif ? 'moi' : elleParle ? 'elle' : ''; q.className = v; q.textContent = micVif ? 'Tu parles' : elleParle ? `${sit.qui} parle` : occupe ? `${sit.qui} réfléchit…` : 'À toi'; scene?.parle(v || null);
+  const q = $('qui'), v = micVif ? 'moi' : elleParle ? 'elle' : ''; q.className = v; q.textContent = micVif ? 'Tu parles' : elleParle ? `${nomQui()} parle` : occupe ? `${sit.qui} réfléchit…` : 'À toi'; scene?.parle(v || null);
 }
 function regles() {
   const lv = prefs.level;
@@ -175,24 +196,28 @@ Reply with ONLY JSON, "reply" first: {"reply": string, "fix": {"better": string,
 const normal = s => String(s).toLowerCase().replace(/['’‘]/g, '').replace(/%/g, ' percent').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean).join(' ');
 // La réponse arrive petit à petit : on l'affiche et on la lit dès que la phrase est complète.
 function debutReponse(t) { const m = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)("?)/.exec(t); if (!m) return null; try { return { t: JSON.parse('"' + m[1] + '"'), fini: !!m[2] }; } catch { return null; } }
-async function repondre() {
-  const moi = essai; occuper(true); statut(''); let ligne = null, dit = false, texte = '';
-  const lire = t => { if (dit || !prefs.autoplay) return; dit = true; const go = () => { if (moi !== essai) return; if (vue === 'appel' && !passage) dire(t); else setTimeout(go, 120); }; go(); };
+async function repondre(choix) {
+  const moi = essai; occuper(true); statut(''); let ligne = null, dit = false, texte = '', role = null, change = false;
+  const lire = t => { if (dit || !prefs.autoplay) return; dit = true; const go = () => { if (moi !== essai) return; if (vue === 'appel' && !passage) dire(t, undefined, role?.qui); else setTimeout(go, 120); }; go(); };
   try {
-    const q = [{ role: 'user', content: regles() }, ...log.map(m => ({ role: m.role === 'me' ? 'user' : 'assistant', content: m.text })).slice(-20)];
-    if (!log.length) q.push({ role: 'user', content: '(Start the role-play now with your first line. Set the scene in one short sentence, then ask your first question.)' });
+    if (tele()) {
+      actu = await trouverActu(moi); if (moi !== essai) return; const der = log.findLast(m => m.role === 'ai'), i0 = Math.min(der?.s ?? 0, actu.sujets.length - 1), debut = log.findIndex(m => m.role === 'ai' && m.s === i0);
+      change = choix != null || !HL && log.slice(Math.max(0, debut)).filter(m => m.role === 'me').length > 3 && log.at(-1)?.role === 'me'; sujet = choix ?? (change ? (i0 + 1) % actu.sujets.length : i0); role = tirer(log); if (change) role.pos = null; sommaire();
+    } else sommaire();
+    const q = [{ role: 'user', content: regles() + (role ? reglesPlateau(actu, sujet, role, change) : '') }, ...log.map(m => ({ role: m.role === 'me' ? 'user' : 'assistant', content: m.text })).slice(-20)];
+    if (!log.length) q.push({ role: 'user', content: '(Start the role-play now with your first line. Set the scene in one short sentence, then ask your first question.)' }); else if (choix != null) q.push({ role: 'user', content: '(The show moves on to the topic the learner picked.)' });
     ctl = new AbortController(); let r = null;
     try {
       r = await demander(q, { cache: false, signal: ctl.signal, onText: ({ text }) => {
         if (moi !== essai) return; const d = debutReponse(text); if (!d?.t) return; texte = d.t;
-        if (!ligne?.isConnected) { ligne = tour({ role: 'ai', text: '' }, true); $('texte').append(ligne); } ligne.querySelector('p').textContent = d.t; bas(); if (d.fini) lire(d.t);
-      } }, () => HL.suite(sit, log));
+        if (!ligne?.isConnected) { ligne = tour({ role: 'ai', text: '', qui: role?.qui }, true); $('texte').append(ligne); } ligne.querySelector('p').textContent = d.t; bas(); if (d.fini) lire(d.t);
+      } }, () => HL.suite(sit, log, choix));
     } catch (e) { if (e?.code !== 'invalid_json' || !texte) throw e; }
     if (moi !== essai) return;
     const rep = String(r?.reply || texte).trim(); if (!rep) throw { code: 'vide' };
     const der = log.at(-1); let neuf = null;
     if (der?.role === 'me' && r?.fix?.better && normal(r.fix.better) !== normal(der.text)) { der.fix = { better: String(r.fix.better), why_fr: String(r.fix.why_fr || '') }; neuf = der; }
-    log.push({ role: 'ai', text: rep }); noter(); dessinerFil(neuf); lire(rep);
+    const mot = { role: 'ai', text: rep }; if (role) { if (r?.qui) role.qui = r.qui; if (r?.s != null) sujet = r.s; Object.assign(mot, { qui: role.qui, s: sujet }, role.pos && !HL && { pos: role.pos }, r?.k && { k: r.k, tr: r.tr }); } log.push(mot); if (role) sommaire(); noter(); dessinerFil(neuf); lire(rep);
     if (HL?.fini(sit, log)) { statut('L’appel est fini. Réponds si tu veux, puis raccroche pour voir ton bilan.'); return; }
     statut(dict ? 'Appuie sur « Parler », réponds en anglais, puis appuie sur « J’ai fini ».' : dictVu ? 'Le micro n’est pas disponible ici. Tape ta réponse, ou dicte avec le micro de ton clavier.' : 'À toi.');
   } catch (e) { if (moi !== essai) return; ligne?.remove(); if (e?.code !== 'cancelled') { statut(erreurIA(e?.code) + ' ', true); $('statut').append(lien('Réessayer', () => { if (!occupe) repondre(); })); } }
@@ -205,10 +230,10 @@ function garder(en, fr) { const b = lien(auCarnet(en) ? 'Dans le carnet' : 'Gard
 function tour(m, enCours, neuf) {
   const d = el('div', 'tour ' + (m.role === 'ai' ? 'elle' : 'moi'));
   if (m.role === 'ai') {
-    d.append(el('small', '', sit.qui)); const p = el('p', '', m.text); p.lang = 'en'; d.append(p); if (enCours) return d;
+    d.append(el('small', '', m.qui || sit.qui)); const p = el('p', '', m.text); p.lang = 'en'; d.append(p); if (enCours) return d;
     if (m.fr) d.append(el('p', 'fr', m.fr));
-    const o = el('div', 'outils'); o.append(lien('Réécouter', () => dire(m.text)), lien('Plus lentement', () => dire(m.text, .75)));
-    if (!m.fr) o.append(lien('Traduire', async b => { b.disabled = true; b.textContent = 'Je traduis…'; if (HL) { m.fr = HL.traduire(sit, m.text); noter(); d.replaceWith(tour(m)); return; } try { await pretIA; if (!sample) throw { code: 'absent' }; const r = await sample('Translate into natural spoken French. Reply with the translation only:\n\n' + m.text, { modelTier: 'default' }); m.fr = r.text.trim(); noter(); d.replaceWith(tour(m)); } catch (e) { b.disabled = false; b.textContent = 'Traduire'; statut(erreurIA(e?.code), true); } }));
+    const o = el('div', 'outils'); o.append(lien('Réécouter', () => dire(m.text, undefined, m.qui)), lien('Plus lentement', () => dire(m.text, .75, m.qui)));
+    if (!m.fr) o.append(lien('Traduire', async b => { b.disabled = true; b.textContent = 'Je traduis…'; if (HL) { m.fr = HL.traduire(sit, m); noter(); d.replaceWith(tour(m)); return; } try { await pretIA; if (!sample) throw { code: 'absent' }; const r = await sample('Translate into natural spoken French. Reply with the translation only:\n\n' + m.text, { modelTier: 'default' }); m.fr = r.text.trim(); noter(); d.replaceWith(tour(m)); } catch (e) { b.disabled = false; b.textContent = 'Traduire'; statut(erreurIA(e?.code), true); } }));
     d.append(o); return d;
   }
   const a = el('div'); a.append(el('small', '', 'Toi')); const p = el('p', '', m.text); p.lang = 'en'; a.append(p); d.append(a);
@@ -247,7 +272,7 @@ async function aider(attente, q, rendre, local) {
 }
 $('aide').onclick = () => {
   const der = log.findLast(m => m.role === 'ai'); if (!der) { statut('Attends sa première phrase.'); return; }
-  aider(HL ? 'Je cherche des idées…' : 'Je cherche trois idées…', `A French learner (spoken English level ${prefs.level}) must answer this line in a role-play (${sit.en}):\n"${der.text}"\nGive 3 different short answers they could SAY, at their level, natural spoken English. Reply with ONLY JSON: [{"en": string, "fr": string}] (fr = French translation).`, (r, box) => { const l = (Array.isArray(r) ? r : []).filter(x => x?.en).slice(0, 3); if (!l.length) throw {}; l.forEach(i => box.append(idee(String(i.en), String(i.fr || '')))); statut('Écoute une idée, puis dis-la avec tes mots.'); }, () => HL.idees(sit, der.text));
+  aider(HL ? 'Je cherche des idées…' : 'Je cherche trois idées…', `A French learner (spoken English level ${prefs.level}) must answer this line in a role-play (${sit.en}):\n"${der.text}"\nGive 3 different short answers they could SAY, at their level, natural spoken English. Reply with ONLY JSON: [{"en": string, "fr": string}] (fr = French translation).${tele() && actu ? aidePlateau(actu, sujet) : ''}`, (r, box) => { const l = (Array.isArray(r) ? r : []).filter(x => x?.en).slice(0, 3); if (!l.length) throw {}; l.forEach(i => box.append(idee(String(i.en), String(i.fr || '')))); statut('Écoute une idée, puis dis-la avec tes mots.'); }, () => HL.idees(sit, der));
 };
 $('pasDire').onclick = () => {
   const v = $('reponse').value.trim(); if (!v) { statut('Écris ta phrase en français dans la case, puis rappuie ici.'); $('reponse').focus(); return; }
@@ -374,7 +399,7 @@ async function trois() {
     montage ||= import('./scene.js').then(m => m.monter($('toile'), { porte, decrocher, page, station: versStation, perdu() { scene = scene3 = montage = null; sans3D('La 3D s’est arrêtée. Le site marche sans elle.'); } }));
     try { const s = await montage; if (!veut3D()) return; scene = scene3 = s; } catch (e) { montage = null; console.warn('3D indisponible', e); sans3D('La 3D ne marche pas sur cet appareil. Le site marche sans elle.'); return; }
   }
-  document.body.dataset.d3 = 'oui'; $('porte').hidden = $('prise').hidden = false; $('animeNote').textContent = ''; if (vue === 'appel') scene.salle(sit.id); else if (['situations', 'repete', 'carnet', 'chemin'].includes(vue)) entrer(vue); else if (vue === 'accueil') scene.rue(); chiffres(); quiParle(); window.__scene = scene;
+  document.body.dataset.d3 = 'oui'; $('porte').hidden = $('prise').hidden = false; $('animeNote').textContent = ''; if (vue === 'appel') { scene.salle(sit.id); sommaire(); } else if (['situations', 'repete', 'carnet', 'chemin'].includes(vue)) entrer(vue); else if (vue === 'accueil') scene.rue(); chiffres(); quiParle(); window.__scene = scene;
 }
 let scene3 = null; $('anime').checked = veut3D(); $('anime').onchange = () => { prefs.anime = $('anime').checked; boite.set('prefs', prefs); trois(); };
 
@@ -390,6 +415,6 @@ if (HL) {
 if (ouvert && log.length) sit = SITUATIONS.find(s => s.id === logSit) || sit;
 accueil(); dessinerCarnet(); quiParle();
 const garde = window.claude?.hot;
-function demarrer(d) { if (d?.reponse) $('reponse').value = d.reponse; if (d?.appel && ouvert && log.length) { montrer('appel'); image2D('appel'); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; dessinerFil(); statut('La page a été mise à jour. Ton appel continue.'); } (window.requestIdleCallback || setTimeout)(() => trois(), { timeout: 800 }); }
+function demarrer(d) { if (d?.reponse) $('reponse').value = d.reponse; if (d?.appel && ouvert && log.length) { montrer('appel'); image2D('appel'); reprendreActu(); $('lieu').textContent = sit.fr; $('mission').textContent = sit.mission; dessinerFil(); statut('La page a été mise à jour. Ton appel continue.'); } (window.requestIdleCallback || setTimeout)(() => trois(), { timeout: 800 }); }
 garde?.snapshot?.(() => ({ reponse: $('reponse').value, appel: vue === 'appel' }));
 if (garde?.ready) garde.ready(demarrer); else demarrer(garde?.data);

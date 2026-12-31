@@ -2,16 +2,30 @@
 import { SITUATIONS } from './donnees.js';
 import { PAQUETS } from './paquets.js';
 import { DIALOGUES, FIN } from './dialogues.js';
+import { DEBATS, FLOU } from './plateau.js';
 
 SITUATIONS.forEach(s => { s.mission = s.mission.replace("L'IA", 'Ton amie'); });
 const mots = s => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’‘]/g, ' ').replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
 const BYE = ['Goodbye! Talk to you soon.', 'Au revoir ! À bientôt.'];
 const fin = s => FIN[s.k], estFin = (s, t) => t === fin(s)[0] || t === BYE[0];
 const replique = (s, t) => DIALOGUES[s.id].find(l => l[0] === t);
+/* Débat télé : chaque réplique porte sa place « sujet.étape » dans m.k ; étape q = question, 0 ou 1 = réaction au camp choisi. */
+const camp = (c, t) => { const l = mots(t); return c[0].filter(k => l.includes(k)).length * 3 + new Set(mots(c[1]).filter(m => m.length > 3 && l.includes(m))).size; };
+const ouvrirSujet = i => { const [qui, en, fr] = DEBATS[i].q; return { reply: en, tr: fr, qui, k: i + '.q', s: i, fix: null }; };
+function debat(log, choix) {
+  if (choix != null) return ouvrirSujet(choix); const der = log.findLast(m => m.role === 'ai' && m.k), moi = log.at(-1); if (!der) return ouvrirSujet(0);
+  if (der.k === 'fin') return { reply: BYE[0], tr: BYE[1], qui: 'Casey', k: 'fin', s: der.s, fix: null };
+  const [i, e] = der.k.split('.'), D = DEBATS[+i], r = reponsesTele(der), m = new Set(mots(moi?.text || '')), c = r.map(x => [mots(x[0]).filter(y => m.has(y)).length, x]).sort((a, b) => b[0] - a[0])[0]?.[1], fix = moi?.role === 'me' && c ? { better: c[0], why_fr: c[1] } : null;
+  if (e === 'q' || e === 'flou') { const [a, b] = D.camps.map(x => camp(x, moi?.text || '')); if (a === b && e === 'q') return { reply: FLOU[0], tr: FLOU[1], qui: der.qui, k: i + '.flou', s: +i, fix }; const [qui, en, fr] = D.r[b > a ? 1 : 0]; return { reply: en, tr: fr, qui, k: `${i}.${b > a ? 1 : 0}`, s: +i, fix }; }
+  if (DEBATS[+i + 1]) return { ...ouvrirSujet(+i + 1), fix }; return { reply: FIN.Direct[0], tr: FIN.Direct[1], qui: 'Casey', k: 'fin', s: +i, fix };
+}
+const reponsesTele = m => { if (m.k === 'fin') return [['Thank you, it was a great debate.', 'Merci, c’était un super débat.'], ['See you next time!', 'À la prochaine !']]; const [i, e] = (m.k || '0.q').split('.'), D = DEBATS[+i]; return e === 'q' || e === 'flou' ? D.camps.map(c => [c[1], c[2]]) : D.r[+e][3]; };
+const reponsesDe = (s, m) => s.id === 'tv' ? reponsesTele(m) : reponses(s, m.text);
 const reponses = (s, t) => estFin(s, t) ? [['Thank you. Goodbye!', 'Merci. Au revoir !'], ['It was nice talking to you.', 'C’était sympa de discuter avec vous.']] : replique(s, t)?.[2] || [];
-export const fini = (s, log) => estFin(s, log.findLast(m => m.role === 'ai')?.text);
+export const fini = (s, log) => s.id === 'tv' ? log.findLast(m => m.role === 'ai')?.k === 'fin' : estFin(s, log.findLast(m => m.role === 'ai')?.text);
 
-export function suite(s, log) {
+export function suite(s, log, choix) {
+  if (s.id === 'tv') return debat(log, choix);
   const dites = log.filter(m => m.role === 'ai'), L = DIALOGUES[s.id], n = dites.length, der = log.at(-1);
   const r = n < L.length ? L[n] : n === L.length ? fin(s) : BYE; let fix = null;
   if (der?.role === 'me' && dites.length) {                       // la réponse d'exemple la plus proche de la sienne
@@ -20,8 +34,9 @@ export function suite(s, log) {
   }
   return { reply: r[0], fix };
 }
-export const traduire = (s, t) => replique(s, t)?.[1] || (t === fin(s)[0] ? fin(s)[1] : t === BYE[0] ? BYE[1] : 'Je n’ai pas la traduction de cette phrase.');
-export const idees = (s, t) => reponses(s, t).map(([en, fr]) => ({ en, fr }));
+export const traduire = (s, m) => { const t = m.text; return m.tr || tradDe(s, t); };
+const tradDe = (s, t) => replique(s, t)?.[1] || (t === fin(s)[0] ? fin(s)[1] : t === BYE[0] ? BYE[1] : 'Je n’ai pas la traduction de cette phrase.');
+export const idees = (s, m) => reponsesDe(s, m).map(([en, fr]) => ({ en, fr }));
 
 /* « Je ne sais pas le dire » : cherche les phrases les plus proches parmi celles du site. */
 const VIDES = new Set('je tu il elle on nous vous ils le la les un une des de du d l a au aux et ou est c ce ca que qu qui ne pas n s se me m te t mon ma mes ton ta tes votre vos pour en y dans sur avec suis ai as avez plait'.split(' '));
@@ -39,7 +54,7 @@ export function bilan(s, log) {
   if (!/ (because|so|but) /.test(tout)) work.push('Relie tes idées avec « because », « so » ou « but ».');
   if (!/ (what|when|where|how|why|who|could|can|do|does|is there) /.test(tout)) work.push('Pose toi aussi une question, comme dans une vraie conversation.');
   if (work.length < 2) work.push('Refais cet appel sans regarder les idées, avec d’autres réponses.');
-  const vues = log.filter(m => m.role === 'ai').flatMap(m => reponses(s, m.text)), ex = []; for (const [en, fr] of vues) if (ex.length < 5 && !dit.some(d => mots(d).join(' ') === mots(en).join(' ')) && !ex.some(e => e.en === en)) ex.push({ en, fr });
+  const vues = log.filter(m => m.role === 'ai').flatMap(m => reponsesDe(s, m)), ex = []; for (const [en, fr] of vues) if (ex.length < 5 && !dit.some(d => mots(d).join(' ') === mots(en).join(' ')) && !ex.some(e => e.en === en)) ex.push({ en, fr });
   return { good, work: work.slice(0, 2), expressions: ex };
 }
 // Une phrase par ligne : « anglais = français ».
@@ -47,13 +62,13 @@ export const lirePaquet = t => String(t).split('\n').map(l => l.split(/\s+=\s*|\
 
 /* ---------- voix du téléphone ou de l'ordinateur ---------- */
 const S = window.speechSynthesis;
-const choisirVoix = () => { const v = S.getVoices().filter(v => /^en/i.test(v.lang)), note = x => (/en.GB/i.test(x.lang) ? 4 : /en.US/i.test(x.lang) ? 2 : 0) + (/premium|enhanced|natural|google/i.test(x.name) ? 3 : 0) + (x.default ? 1 : 0); return v.sort((a, b) => note(b) - note(a))[0]; };
+const choisirVoix = (rang = 0) => { const v = S.getVoices().filter(v => /^en/i.test(v.lang)), note = x => (/en.GB/i.test(x.lang) ? 4 : /en.US/i.test(x.lang) ? 2 : 0) + (/premium|enhanced|natural|google/i.test(x.name) ? 3 : 0) + (x.default ? 1 : 0); v.sort((a, b) => note(b) - note(a)); return v[rang] || v[0]; };
 let ecouteurs = [], tour = 0, garde = [];
 const etatVoix = state => ecouteurs.forEach(f => f({ state }));
 export const tts = S && window.SpeechSynthesisUtterance ? {
   onState(f) { ecouteurs.push(f); },
-  async speak(t, { rate = .9 } = {}) {
-    const moi = ++tour, l = (Array.isArray(t) ? t.map(x => x.text) : [t]), v = choisirVoix(); if (S.speaking || S.pending) S.cancel();
+  async speak(t, { rate = .9, voice } = {}) {
+    const moi = ++tour, l = (Array.isArray(t) ? t.map(x => x.text) : [t]), v = choisirVoix(voice === 'rounded' ? 1 : 0); if (S.speaking || S.pending) S.cancel();
     garde = l.map((x, i) => { const u = new SpeechSynthesisUtterance(x); u.lang = v?.lang || 'en-GB'; if (v) u.voice = v; u.rate = rate; u.onstart = () => { if (moi === tour) etatVoix('speaking'); }; u.onend = u.onerror = () => { if (moi === tour && i === l.length - 1) etatVoix('idle'); }; S.speak(u); return u; });
   },
   async stop() { tour++; S.cancel(); etatVoix('idle'); }
