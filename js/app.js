@@ -43,27 +43,28 @@ let motT; function message(t, annuler) { const m = $('mot'); m.firstElementChild
 let micMort = false, sample = null, tts = null, dict = null, dictVu = false, elleParle = false;
 const C = window.claude, use = n => HL ? Promise.resolve(HL[n] || null) : C && typeof C.use === 'function' ? C.use(n).catch(() => null) : Promise.resolve(null);
 const pretIA = use('sample').then(s => sample = s);
-use('tts').then(t => { tts = t; t?.onState(({ state }) => { elleParle = state === 'speaking'; quiParle(); }); });
+use('tts').then(t => { tts = t; t?.onState(({ state }) => { elleParle = state === 'speaking'; if (elleParle) vaParler = false; quiParle(); }); });
 use('dictation').then(d => { dict = d; dictVu = true; if (d) brancherMicro(); montrerMicro(); });
-const vitesse = () => parseFloat(prefs.speed) || 1;
+const vitesse = () => parseFloat(prefs.speed) || 1; let numero = 0;
 function dire(t, r = vitesse(), qui) {
   if (!t) return; if (micVif) { if (micCible === cibleAppel && oral()) couper().then(() => dire(t, r, qui)); return; }   // jamais pendant que tu parles
   const ch = CHRONIQUEURS[qui]; if (ch) { orateur = qui; scene?.orateur(ch.i); quiParle(); }
   const moi = essai, apres = () => { if (vue === 'appel' && moi === essai) aToi(moi); };
-  if (tts) { tts.speak(t, { language: 'en', rate: r, voice: ch?.voix || prefs.voix, qui: qui || (vue === 'appel' && log.some(m => m.role === 'ai' && m.text === t) ? sit.id : 'modele') }).then(apres, e => { if (e?.code === 'stopped') return; if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); apres(); }); return; }
+  if (tts) { const n = ++numero; vaParler = true; quiParle(); const fini = () => { if (n === numero) { vaParler = false; quiParle(); } }; tts.speak(t, { language: 'en', rate: r, voice: ch?.voix || prefs.voix, qui: qui || (vue === 'appel' && log.some(m => m.role === 'ai' && m.text === t) ? sit.id : 'modele') }).then(() => { fini(); apres(); }, e => { fini(); if (e?.code === 'stopped') return; if (e?.code === 'rate_limited') statut('La voix fait une pause. Lis la réponse et réessaie dans un instant.', true); apres(); }); return; }
   try { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = r; u.onstart = () => { elleParle = true; quiParle(); }; u.onend = u.onerror = () => { elleParle = false; quiParle(); }; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch { }
 }
-function taire() { try { tts?.stop()?.catch?.(() => { }); } catch { } try { speechSynthesis.cancel(); } catch { } elleParle = false; }
+function taire() { try { tts?.stop()?.catch?.(() => { }); } catch { } try { speechSynthesis.cancel(); } catch { } elleParle = vaParler = false; }
 
-let micCible = null, micTexte = '', micVif = false, micDebut = 0;
+let micCible = null, micTexte = '', micVif = false, micDebut = 0, micOuvert = 0;
 /* ---------- discussion à l'oral : tu parles, une pause envoie ta phrase, la réponse est dite, puis c'est à toi ---------- */
 let pauseT = null, autoMort = false, autoDepart = false; const oral = () => prefs.oral && !!dict && !micMort;
-const guetter = t => { clearTimeout(pauseT); if (oral()) pauseT = setTimeout(() => { if (micVif && micCible === cibleAppel) dict.stop().catch(() => { }); }, t ? (parseFloat(prefs.pause) || 3) * 1000 : 15000); };
+let entendu = '', vaParler = false;
+const guetter = (t, ouvre) => { if (!ouvre && (!t || t === entendu)) return; entendu = t; clearTimeout(pauseT); const c = micCible; if (c === cibleAppel && oral()) $('microMot').textContent = t ? 'J’ai fini' : 'Je t’écoute'; if (oral()) pauseT = setTimeout(() => { if (micVif && micCible === c) dict.stop().catch(() => { }); }, t ? c === cibleAppel ? (parseFloat(prefs.pause) || 3) * 1000 : 2000 : 60000); };
 // Ferme le micro sans rien envoyer.
 async function couper() { clearTimeout(pauseT); const c = micCible; micCible = null; if (c === cibleAppel) cibleAppel.ranger(); if (micVif) await dict.stop().catch(() => { }); for (let i = 0; micVif && i < 60; i++) await attendre(50); }
 async function aToi(moi) {
   for (let i = 0; occupe && i < 100; i++) await attendre(50); await attendre(200);
-  if (moi !== essai || vue !== 'appel' || passage || occupe || micVif || elleParle || !oral() || $('reponse').value.trim() || document.hidden || document.querySelector('dialog[open]') || HL?.fini(sit, log)) return;
+  if (moi !== essai || vue !== 'appel' || passage || occupe || micVif || elleParle || vaParler || !oral() || $('reponse').value.trim() || document.hidden || document.querySelector('dialog[open]') || HL?.fini(sit, log)) return;
   if (HL && !autoMort) { autoDepart = true; ecouter(cibleAppel); return; }
   $('micro').classList.add('attend'); statut('À toi : appuie sur « Parler » et réponds à voix haute.'); if (document.activeElement !== $('reponse')) $('micro').focus({ preventScroll: true });
 }
@@ -78,8 +79,9 @@ function brancherMicro() {
   });
 }
 function ecouter(cible) {
-  if (!dict) return; if (micVif) { dict.stop().catch(() => { }); return; }
-  micTexte = ''; micCible = cible;
+  if (!dict) return;
+  if (micVif) { if (!entendu && (oral() || Date.now() - micOuvert < 1000)) { if (cible === cibleAppel) statut('Je t’écoute, vas-y. Ta réponse partira quand tu auras parlé.'); return; } dict.stop().catch(() => { }); return; }   // un appui de trop ne ferme jamais le micro avant que tu parles
+  micTexte = entendu = ''; micCible = cible; micOuvert = Date.now();
   dict.start({ language: 'en-US' }).catch(e => { if (micCible === cible) { micCible = null; cible.fini('', e?.code); } });
   taire();
 }
@@ -191,7 +193,7 @@ function occuper(b) { occupe = b; for (const i of ['envoyer', 'aide', 'pasDire']
 function montrerMicro() { montrerOral(); if (vue === 'repete' && !micVif) repete(); $('micro').hidden = dictVu && !dict; if (dictVu && !dict) $('reponse').placeholder = 'Tape ta réponse en anglais'; }
 const nomQui = () => tele() && orateur || sit.qui;
 function quiParle() {
-  const q = $('qui'), v = micVif ? 'moi' : elleParle ? 'elle' : ''; q.className = v; q.textContent = micVif ? 'Tu parles' : elleParle ? `${nomQui()} parle` : occupe ? `${sit.qui} réfléchit…` : 'À toi'; scene?.parle(v || null);
+  const q = $('qui'), v = micVif ? 'moi' : elleParle ? 'elle' : ''; q.className = v; q.textContent = micVif ? 'Je t’écoute' : elleParle || vaParler ? `${nomQui()} parle` : occupe ? `${sit.qui} réfléchit…` : 'À toi'; scene?.parle(v || null);
 }
 function regles() {
   const lv = prefs.level;
@@ -213,7 +215,7 @@ const normal = s => String(s).toLowerCase().replace(/['’‘]/g, '').replace(/%
 function debutReponse(t) { const m = /"reply"\s*:\s*"((?:[^"\\]|\\.)*)("?)/.exec(t); if (!m) return null; try { return { t: JSON.parse('"' + m[1] + '"'), fini: !!m[2] }; } catch { return null; } }
 async function repondre(choix) {
   const moi = essai; occuper(true); statut(''); let ligne = null, dit = false, texte = '', role = null, change = false;
-  const lire = t => { if (dit || !prefs.autoplay && !oral()) return; dit = true; const go = () => { if (moi !== essai) return; if (vue === 'appel' && !passage) dire(t, undefined, role?.qui); else setTimeout(go, 120); }; go(); };
+  const lire = t => { if (dit || !prefs.autoplay && !oral()) return; dit = true; vaParler = true; quiParle(); const go = () => { if (moi !== essai) { vaParler = false; return; } if (vue === 'appel' && !passage) dire(t, undefined, role?.qui); else setTimeout(go, 120); }; go(); };
   try {
     if (tele()) {
       actu = await trouverActu(moi); if (moi !== essai) return; const der = log.findLast(m => m.role === 'ai'), i0 = Math.min(der?.s ?? 0, actu.sujets.length - 1), debut = log.findIndex(m => m.role === 'ai' && m.s === i0);
@@ -261,16 +263,17 @@ function tour(m, enCours, neuf) {
 }
 function dessinerFil(neuf) { const t = $('texte'); t.textContent = ''; log.forEach(m => t.append(tour(m, false, m === neuf))); const e = [...t.querySelectorAll('.elle')].at(-1); e?.classList.add('fort'); if (direct) t.append(direct); bas(); }
 function envoyer() {
-  const v = $('reponse').value.trim(); if (!v || occupe || micVif) { if (!v) { statut('Dis ou tape une phrase d’abord.'); $('reponse').focus(); } return; }
+  if (micVif && micCible === cibleAppel) { ecouter(cibleAppel); return; } if (micVif) { couper().then(envoyer); return; }   // pendant l’écoute, Envoyer = « J’ai fini »
+  const v = $('reponse').value.trim(); if (!v || occupe) { if (!v) { statut('Dis ou tape une phrase d’abord.'); $('reponse').focus(); } return; }
   log.push({ role: 'me', text: v }); noter(); compter('said'); $('reponse').value = ''; $('idees').textContent = ''; taire(); dessinerFil(); repondre();
 }
 $('envoyer').onclick = envoyer;
 $('reponse').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); envoyer(); } });
 const cibleAppel = {
-  direct(t) { guetter(t); if (direct) { direct.querySelector('p').textContent = t; bas(); } },
+  direct(t) { guetter(t); if (direct && t) { direct.querySelector('p').textContent = t; bas(); } },
   etat(s) {
     const on = s === 'listening'; $('micro').classList.toggle('vif', on); $('micro').disabled = s === 'finishing'; $('microMot').textContent = on ? 'J’ai fini' : s === 'idle' ? 'Parler' : 'Un instant…';
-    if (on) { $('micro').classList.remove('attend'); autoDepart = false; guetter(micTexte); }
+    if (on) { $('micro').classList.remove('attend'); autoDepart = false; guetter('', true); }
     if (on && !direct) { direct = el('div', 'tour direct'); const p = el('p'); p.lang = 'en'; direct.append(el('small', '', 'Je t’écoute'), p); $('texte').append(direct); bas(); statut(oral() ? 'Parle. Quand tu fais une pause, j’envoie ta réponse.' : 'Parle. Tes mots s’affichent au fur et à mesure.'); }
     if (s === 'starting') statut('J’ouvre le micro…');
   },
@@ -283,6 +286,8 @@ const cibleAppel = {
   }
 };
 // Tu préfères taper : le micro se ferme.
+// De retour sur la page : la discussion reprend.
+document.addEventListener('visibilitychange', () => { if (!document.hidden && vue === 'appel' && oral() && !occupe && log.at(-1)?.role === 'ai') setTimeout(() => aToi(essai), 400); });
 $('reponse').addEventListener('input', () => { $('micro').classList.remove('attend'); if (micVif && micCible === cibleAppel) couper().then(() => statut('Micro fermé. Tape ta réponse, puis appuie sur Envoyer.')); });
 function montrerOral() { $('oral').hidden = dictVu && !dict || micMort; $('oral').setAttribute('aria-pressed', !!prefs.oral); $('oralMot').textContent = prefs.oral ? 'À l’oral : oui' : 'À l’oral : non'; }
 $('oral').onclick = async () => { prefs.oral = !prefs.oral; boite.set('prefs', prefs); montrerOral(); if (!prefs.oral) { await couper(); taire(); quiParle(); statut('Discussion à l’oral coupée. Appuie sur « Parler » ou tape ta réponse.'); return; } statut('Discussion à l’oral : une pause envoie ta réponse.'); if (!occupe && !elleParle) aToi(essai); };
@@ -373,9 +378,9 @@ const allumer = (r, fini) => { for (const b of $('phrase').children) { const de 
 $('rMicro').onclick = () => {
   if (!dict) { $('rScore').textContent = 'Le micro se prépare. Réessaie dans une seconde.'; return; } const [en] = phraseIci();
   ecouter({
-    direct(t) { allumer(comparer(en, t), false); },
-    etat(s) { const on = s === 'listening'; $('rMicro').classList.toggle('vif', on); $('rMicro').disabled = s === 'finishing'; $('rMicroMot').textContent = on ? 'J’ai fini' : s === 'idle' ? 'Répéter' : 'Un instant…'; if (on) { allumer({ bons: new Set() }, false); $('rScore').textContent = 'Parle. Les mots reconnus s’allument.'; } },
-    fini(t, raison) { finMicroR(); if (!t) { allumer({ bons: new Set() }, false); $('rScore').textContent = raison === 'stopped' || raison === 'viewer_stopped' ? 'Je n’ai rien entendu. Parle un peu plus fort et réessaie.' : erreurMicro(raison); return; }
+    direct(t) { guetter(t); allumer(comparer(en, t), false); },
+    etat(s) { const on = s === 'listening'; $('rMicro').classList.toggle('vif', on); $('rMicro').disabled = s === 'finishing'; $('rMicroMot').textContent = on ? 'J’ai fini' : s === 'idle' ? 'Répéter' : 'Un instant…'; if (on) { guetter('', true); allumer({ bons: new Set() }, false); $('rScore').textContent = 'Parle. Les mots reconnus s’allument.'; } },
+    fini(t, raison) { clearTimeout(pauseT); finMicroR(); if (!t) { allumer({ bons: new Set() }, false); $('rScore').textContent = raison === 'stopped' || raison === 'viewer_stopped' ? 'Je n’ai rien entendu. Parle un peu plus fort et réessaie.' : erreurMicro(raison); return; }
       noterPhrase(en, t); }
   });
 };
@@ -385,7 +390,7 @@ function sansMicro(c) { if (c === 'unavailable') { micMort = true; montrerOral()
 $('rDicte')?.addEventListener('submit', e => { e.preventDefault(); const t = $('rDit').value.trim(); if (!t) { $('rScore').textContent = 'Dicte ou tape la phrase dans la case.'; $('rDit').focus(); return; } $('rDit').value = ''; $('rDit').blur(); noterPhrase(phraseIci()[0], t); });
 function finMicroR() { $('rMicro').classList.remove('vif'); $('rMicro').disabled = false; $('rMicroMot').textContent = 'Répéter'; }
 function couperMicro() { if (micCible) { micCible = null; finMicroR(); } if (micVif) dict.stop().catch(() => { }); taire(); }
-function direListe(l) { if (!l.length || micVif) return; if (tts) { tts.speak(l.map(t => ({ text: t, language: 'en' })), { rate: vitesse(), voice: prefs.voix, qui: 'modele' }).catch(e => e?.code !== 'stopped' && message('La voix ne répond pas. Réessaie dans un instant.')); return; } try { speechSynthesis.cancel(); l.forEach(t => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = vitesse(); speechSynthesis.speak(u); }); } catch { } }
+function direListe(l) { if (!l.length || micVif) return; numero++; if (tts) { tts.speak(l.map(t => ({ text: t, language: 'en' })), { rate: vitesse(), voice: prefs.voix, qui: 'modele' }).catch(e => e?.code !== 'stopped' && message('La voix ne répond pas. Réessaie dans un instant.')); return; } try { speechSynthesis.cancel(); l.forEach(t => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = vitesse(); speechSynthesis.speak(u); }); } catch { } }
 $('supprimer').onclick = () => { const n = pq, v = perso[n]; if (!v) return; delete perso[n]; boite.set('custom', perso); prendre(Object.keys(PAQUETS)[0]); message('Paquet supprimé', () => { perso[n] = v; boite.set('custom', perso); prendre(n); }); };
 $('gen').onsubmit = async e => {
   e.preventDefault(); const theme = $('genTheme').value.trim(), st = $('genStatut'); if (!theme) { st.textContent = HL ? 'Donne un nom à ton paquet.' : 'Écris un thème d’abord.'; $('genTheme').focus(); return; }

@@ -93,17 +93,32 @@ if (tts) { S?.getVoices(); addEventListener('click', () => { if (lecteur && lect
 
 /* ---------- micro : reconnaissance vocale du navigateur ---------- */
 const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-let P = () => { }, F = () => { }, E = () => { }, rec = null, minuteur;
+let P = () => { }, F = () => { }, E = () => { }, ses = null;
+const DUR = { 'not-allowed': 'not_granted', 'service-not-allowed': 'unavailable', 'language-not-supported': 'unavailable' };
+const joindre = (a, b) => a && b.toLowerCase().startsWith(a.toLowerCase()) ? b : (a + ' ' + b).trim();   // Android répète parfois tout depuis le début
+/* Une écoute = autant de reconnaissances qu'il faut. Le navigateur coupe de lui-même après quelques secondes de silence (ou juste après une voix, sur iPhone) : on relance sans rien perdre, jusqu'à stop(). */
 export const dictation = R ? {
   onPartial(f) { P = f; }, onFinal(f) { F = f; }, onState(f) { E = f; },
   async start({ language }) {
-    if (rec) throw { code: 'rate_limited' }; const r = rec = new R(); let texte = '', raison = 'ended', clos = false; r.lang = language; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
-    const fermer = () => { if (clos) return; clos = true; clearTimeout(minuteur); rec = null; F({ text: texte }); E({ state: 'idle', reason: r.voulu ? 'stopped' : raison }); }; r.fermer = fermer;
-    r.onstart = () => { if (!r.voulu) E({ state: 'listening' }); };
-    r.onresult = e => { if (clos) return; texte = [...e.results].reduce((a, x) => { const t = x[0].transcript.trim(); return a && t.toLowerCase().startsWith(a.toLowerCase()) ? t : (a + ' ' + t).trim(); }, '').replace(/\s+/g, ' '); P({ text: texte }); };
-    r.onerror = e => { raison = { 'not-allowed': 'not_granted', 'service-not-allowed': 'unavailable', 'audio-capture': 'unavailable', 'language-not-supported': 'unavailable', network: 'network', 'no-speech': 'stopped' }[e.error] || raison; if (raison !== 'stopped' && raison !== 'ended') r.voulu = false; };
-    r.onend = fermer; E({ state: 'starting' }); try { r.start(); } catch { raison = 'unavailable'; fermer(); }
+    if (ses) throw { code: 'rate_limited' }; const s = ses = { base: '', texte: '', t0: Date.now(), rates: 0 };
+    s.fermer = raison => { if (s.clos) return; s.clos = true; clearTimeout(s.garde); clearTimeout(s.relance); ses = null; F({ text: s.texte }); E({ state: 'idle', reason: raison }); };
+    const fin = (err, duree) => {
+      s.actif = false; s.base = s.texte; if (s.clos) return; if (s.voulu) return s.fermer('stopped'); if (DUR[err]) return s.fermer(s.vu ? 'ended' : DUR[err]);
+      s.rates = duree < 1500 ? s.rates + 1 : 0; if (s.rates > 4) return s.fermer(err === 'network' ? 'network' : err === 'audio-capture' ? 'unavailable' : 'ended');
+      if (Date.now() - s.t0 > (s.texte ? 600000 : 60000)) return s.fermer('ended'); s.relance = setTimeout(lancer, [120, 300, 600, 1000, 1500][s.rates]);
+    };
+    const lancer = () => {
+      const r = s.r = new R(), t1 = Date.now(), id = s.n = (s.n || 0) + 1; let err = '', clos = false, memo = ''; r.lang = language; r.continuous = true; r.interimResults = true; r.maxAlternatives = 1;
+      const finir = () => { if (clos) return; clos = true; fin(err, Date.now() - t1); };
+      r.onstart = () => { if (!s.voulu && !s.vu) { s.vu = true; E({ state: 'listening' }); } };
+      r.onresult = e => { if (s.clos || clos) return; // Pas sûr de lui, Chrome remplace parfois une phrase entendue par du vide : on garde ce qu'il avait écrit.
+        const l = [...e.results].map(x => x[0].transcript.trim()), vif = l.filter((t, i) => !e.results[i].isFinal).join(' ').trim(); if (vif) memo = vif;
+        const n = l.length - 1; s.sauves ||= {}; [...e.results].forEach((x, i) => { if (x.isFinal && !l[i]) { const c = id + ':' + i; if (!(c in s.sauves)) { s.sauves[c] = memo; memo = ''; } l[i] = s.sauves[c]; } }); if (e.results[n]?.isFinal) memo = '';
+        s.texte = joindre(s.base, l.reduce((a, t) => joindre(a, t), '').replace(/\s+/g, ' ')); P({ text: s.texte }); };
+      r.onerror = e => { err = e.error; }; r.onend = finir; s.actif = true; try { r.start(); } catch { finir(); }
+    };
+    E({ state: 'starting' }); lancer();
   },
-  async stop() { const r = rec; if (!r) return; r.voulu = true; E({ state: 'finishing' }); try { r.stop(); } catch { } clearTimeout(minuteur); minuteur = setTimeout(() => { try { r.abort(); } catch { } r.fermer(); }, 2500); }
+  async stop() { const s = ses; if (!s || s.voulu) return; s.voulu = true; E({ state: 'finishing' }); if (!s.actif) { s.fermer('stopped'); return; } try { s.r.stop(); } catch { } s.garde = setTimeout(() => { try { s.r.abort(); } catch { } s.fermer('stopped'); }, 1800); }
 } : null;
 document.addEventListener('visibilitychange', () => { if (document.hidden) { dictation?.stop(); tts?.stop(); } });
