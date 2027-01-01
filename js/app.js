@@ -2,7 +2,9 @@ import { SITUATIONS, LIEU } from './donnees.js';
 import { PAQUETS } from './paquets.js';
 import { CHRONIQUEURS, FIXE, chercherActu, lireActu, tirer, reglesPlateau, aidePlateau } from './plateau.js';
 // Version GitHub, sans IA : dialogues écrits, voix et micro du navigateur. Absent dans la version Claude.
-const HL = window.__sansIA ? await import('./partenaire.js') : null;
+// Avec une clé Groq (gratuite, à lui), la même application devient une vraie conversation : CV. Mains libres dans les deux cas.
+const GH = !!window.__sansIA, aCle = GH && (() => { try { return !!localStorage.getItem('speakup.groq'); } catch { return false; } })();
+const CV = aCle ? await import('./cerveau.js') : null, HL = GH && !CV ? await import('./partenaire.js') : null, LIBRE = HL || CV;
 
 const $ = id => document.getElementById(id);
 const el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; if (t === 'button') e.type = 'button'; return e; };
@@ -41,7 +43,7 @@ let motT; function message(t, annuler) { const m = $('mot'); m.firstElementChild
 
 /* ---------- capacités : partenaire, voix, micro ---------- */
 let micMort = false, sample = null, tts = null, dict = null, dictVu = false, elleParle = false;
-const C = window.claude, use = n => HL ? Promise.resolve(HL[n] || null) : C && typeof C.use === 'function' ? C.use(n).catch(() => null) : Promise.resolve(null);
+const C = window.claude, use = n => LIBRE ? Promise.resolve(LIBRE[n] || null) : C && typeof C.use === 'function' ? C.use(n).catch(() => null) : Promise.resolve(null);
 const pretIA = use('sample').then(s => sample = s);
 use('tts').then(t => { tts = t; t?.onState(({ state }) => { elleParle = state === 'speaking'; if (elleParle) vaParler = false; quiParle(); }); });
 use('dictation').then(d => { dict = d; dictVu = true; if (d) brancherMicro(); montrerMicro(); });
@@ -61,14 +63,15 @@ let pauseT = null, autoMort = false, autoDepart = false; const oral = () => pref
 let entendu = '', vaParler = false;
 const guetter = (t, ouvre) => { if (!ouvre && (!t || t === entendu)) return; entendu = t; clearTimeout(pauseT); const c = micCible; if (c === cibleAppel && oral()) $('microMot').textContent = t ? 'J’ai fini' : 'Je t’écoute'; if (oral()) pauseT = setTimeout(() => { if (micVif && micCible === c) dict.stop().catch(() => { }); }, t ? c === cibleAppel ? (parseFloat(prefs.pause) || 3) * 1000 : 2000 : 60000); };
 // Ferme le micro sans rien envoyer.
-async function couper() { clearTimeout(pauseT); const c = micCible; micCible = null; if (c === cibleAppel) cibleAppel.ranger(); if (micVif) await dict.stop().catch(() => { }); for (let i = 0; micVif && i < 60; i++) await attendre(50); }
+async function couper() { clearTimeout(pauseT); const c = micCible; micCible = null; if (c === cibleAppel) cibleAppel.ranger(); if (micVif) await (dict.annuler || dict.stop)().catch(() => { }); for (let i = 0; micVif && i < 60; i++) await attendre(50); }
 async function aToi(moi) {
   for (let i = 0; occupe && i < 100; i++) await attendre(50); await attendre(200);
   if (moi !== essai || vue !== 'appel' || passage || occupe || micVif || elleParle || vaParler || !oral() || $('reponse').value.trim() || document.hidden || document.querySelector('dialog[open]') || HL?.fini(sit, log)) return;
-  if (HL && !autoMort) { autoDepart = true; ecouter(cibleAppel); return; }
+  if (LIBRE && !autoMort) { autoDepart = true; ecouter(cibleAppel); return; }
   $('micro').classList.add('attend'); statut('À toi : appuie sur « Parler » et réponds à voix haute.'); if (document.activeElement !== $('reponse')) $('micro').focus({ preventScroll: true });
 }
 function brancherMicro() {
+  dict.onParole?.(() => { entendu = '…'; clearTimeout(pauseT); if (micCible === cibleAppel) { $('microMot').textContent = 'J’ai fini'; statut(oral() ? 'Je t’entends. Fais une pause quand tu as fini.' : 'Je t’entends. Appuie sur « J’ai fini » à la fin.'); } });
   dict.onPartial(({ text }) => micCible?.direct((micTexte + ' ' + text).replace(/\s+/g, ' ').trim()));
   dict.onFinal(({ text }) => { micTexte = (micTexte + ' ' + text).replace(/\s+/g, ' ').trim(); micCible?.direct(micTexte); });
   dict.onState(({ state, reason }) => {
@@ -82,11 +85,13 @@ function ecouter(cible) {
   if (!dict) return;
   if (micVif) { if (!entendu && (oral() || Date.now() - micOuvert < 1000)) { if (cible === cibleAppel) statut('Je t’écoute, vas-y. Ta réponse partira quand tu auras parlé.'); return; } dict.stop().catch(() => { }); return; }   // un appui de trop ne ferme jamais le micro avant que tu parles
   micTexte = entendu = ''; micCible = cible; micOuvert = Date.now();
-  dict.start({ language: 'en-US' }).catch(e => { if (micCible === cible) { micCible = null; cible.fini('', e?.code); } });
+  const der = log.findLast(m => m.role === 'ai')?.text || '', appel = cible === cibleAppel;
+  dict.start(dict.continu ? { auto: !appel || oral(), pause: appel ? (parseFloat(prefs.pause) || 2) * 1000 : 1500, indice: appel ? (tele() && actu ? actu.sujets.map(x => x.title).join(' ') + ' NBA: Wembanyama, Doncic, Jokic, Antetokounmpo. ' : '') + der : '' } : { language: 'en-US' }).catch(e => { if (micCible === cible) { micCible = null; cible.fini('', e?.code); } });
   taire();
 }
-const erreurMicro = c => HL && ['unavailable', 'network', 'not_granted'].includes(c) ? (sansMicro(c), c === 'not_granted' ? 'Micro refusé. Autorise-le dans ton navigateur, ou dicte dans la case avec le micro de ton clavier.' : c === 'network' ? 'Le micro a besoin d’Internet. Réessaie, ou dicte dans la case avec ton clavier.' : 'Le micro ne marche pas ici. Touche la case et dicte avec le micro de ton clavier, en anglais.') : ({ not_granted: 'Micro refusé pour cette page. Tu peux taper ta réponse.', unavailable: "Micro indisponible ici. Utilise Chrome ou l'app Claude sur ordinateur, ou tape ta réponse.", dismissed: 'Rappuie sur « Parler » et autorise le micro.', hidden: "Le micro s'est coupé quand tu as quitté la page.", rate_limited: 'Micro occupé. Réessaie dans quelques secondes.', time_limit: "L'écoute s'est arrêtée au bout d'une heure. Rappuie pour continuer." }[c] || "Le micro n'a pas marché. Réessaie, ou tape ta réponse.");
-const erreurIA = c => ({ not_granted: "Tu as refusé l'accès à Claude pour cette page. Recharge-la pour réessayer.", rate_limited: "Trop de demandes d'un coup. Attends un peu et réessaie.", absent: "Ton partenaire IA ne répond pas dans cette vue. Ouvre la page sur claude.ai en étant connecté." }[c] || 'Pas de réponse. Vérifie ta connexion et réessaie.');
+const erreurMicro = c => CV && ERREURS[c] ? ERREURS[c] : LIBRE && ['unavailable', 'network', 'not_granted'].includes(c) ? (sansMicro(c), c === 'not_granted' ? 'Micro refusé. Autorise-le dans ton navigateur, ou dicte dans la case avec le micro de ton clavier.' : c === 'network' ? 'Le micro a besoin d’Internet. Réessaie, ou dicte dans la case avec ton clavier.' : 'Le micro ne marche pas ici. Touche la case et dicte avec le micro de ton clavier, en anglais.') : ({ not_granted: 'Micro refusé pour cette page. Tu peux taper ta réponse.', unavailable: "Micro indisponible ici. Utilise Chrome ou l'app Claude sur ordinateur, ou tape ta réponse.", dismissed: 'Rappuie sur « Parler » et autorise le micro.', hidden: "Le micro s'est coupé quand tu as quitté la page.", rate_limited: 'Micro occupé. Réessaie dans quelques secondes.', time_limit: "L'écoute s'est arrêtée au bout d'une heure. Rappuie pour continuer." }[c] || "Le micro n'a pas marché. Réessaie, ou tape ta réponse.");
+const ERREURS = { cle: 'Ta clé ne marche plus. Ouvre Réglages, puis « Ton partenaire IA ».', limite: 'La limite gratuite est atteinte pour l’instant. Attends une minute. Si ça continue, reviens demain.', panne: 'Le service de l’IA ne répond pas. Réessaie dans un instant.', refus: 'L’IA a refusé cette demande. Réessaie.', network: 'Pas de connexion à l’IA. Vérifie Internet et réessaie.' };
+const erreurIA = c => CV && ERREURS[c] || ({ not_granted: "Tu as refusé l'accès à Claude pour cette page. Recharge-la pour réessayer.", rate_limited: "Trop de demandes d'un coup. Attends un peu et réessaie.", absent: "Ton partenaire IA ne répond pas dans cette vue. Ouvre la page sur claude.ai en étant connecté." }[c] || 'Pas de réponse. Vérifie ta connexion et réessaie.');
 async function demander(q, o = {}, local) { if (HL) { await attendre(450); if (o.signal?.aborted) throw { code: 'cancelled' }; return local(); } await pretIA; if (!sample) throw { code: 'absent' }; return sample.json(q, { modelTier: 'default', ...o }); }
 
 /* ---------- vues ---------- */
@@ -142,7 +147,7 @@ let passage = false, essai = 0;
 async function decrocher(neuf = false) {
   if (passage) return; passage = true; const suite = !neuf && ouvert && log.length && logSit === sit.id;
   if (!suite) { log = []; logSit = sit.id; ouvert = true; appelSecs = 0; noter(); compter('conv'); }
-  essai++; autoMort = false; HL?.preparer(sit.id); $('idees').textContent = ''; $('reponse').value = '';
+  essai++; autoMort = false; LIBRE?.preparer(sit.id); $('idees').textContent = ''; $('reponse').value = '';
   if (!suite) repondre(); else { statut('Ton appel est resté là. Continue quand tu veux.'); }
   if (scene && vue !== 'accueil') { $('voile').classList.add('ferme'); await attendre(300); if (vue === 'situations' || vue === 'bilan') { montrer('accueil'); scene.rue(); document.body.classList.add('monte'); $('voile').classList.remove('ferme'); } }
   if (scene) { document.body.classList.add('monte'); scene.decroche(); await attendre(1250); $('voile').classList.add('ferme'); await attendre(430); }
@@ -154,7 +159,7 @@ $('decrocher').onclick = () => decrocher(); $('neuf').onclick = () => decrocher(
 function quitter() {
   essai++; clearTimeout(pauseT); ctl?.abort(); const c = micCible; micCible = null; if (c === cibleAppel) cibleAppel.ranger();
   if (c && micTexte) { log.push({ role: 'me', text: micTexte }); compter('said'); }
-  if (micVif) dict.stop().catch(() => { }); taire(); occuper(false); noter();
+  if (dict?.liberer) dict.liberer(); else if (micVif) dict.stop().catch(() => { }); taire(); occuper(false); noter();
 }
 async function raccrocher() {
   if (passage) return; passage = true; quitter(); ouvert = false; noter();
@@ -201,7 +206,10 @@ function regles() {
 The learner's messages come from speech recognition: ignore missing punctuation, capital letters and small transcription glitches.
 Rules for "reply":
 - Stay in character. Speak naturally, like a real person, at ${lv} difficulty (A2: short simple sentences and very common words; B1: everyday vocabulary; B2: natural with some idioms; C1/C2: fully native, fast, idiomatic).
-- 1 to 3 sentences, always end with ONE question that makes the learner talk.
+- THIS IS A REAL CONVERSATION, NOT A SCRIPT. Your first sentence must answer what the learner JUST said: take their exact idea or word and react to it. Never jump to an unrelated question, never repeat a question you already asked, never act as if they said something else.
+- If they ask you something, answer it first, with a real opinion. If they change the subject, follow them. If you do not understand, say what you understood and ask.
+- Have your own opinions and keep them consistent. Do not simply agree: say why you agree or why you do not. Use what they told you earlier.
+- Keep it short and easy: ${{ A2: 'at most 25 words in total, 2 or 3 very short sentences, only common words, one idea', B1: 'at most 32 words, everyday words' }[lv] || 'at most 40 words'}. Never more than 190 characters. Usually end with one short question about what THEY said.
 - If the learner writes in French, gently answer in English and help them say it in English.
 - Write the way people really talk: contractions, short reactions ("Oh, nice!", "Really?", "Hmm, okay."), varied openings, never a list. React to what they said before you ask.
 - Never write French in "reply". No emojis, no stage directions.
@@ -218,8 +226,9 @@ async function repondre(choix) {
   const lire = t => { if (dit || !prefs.autoplay && !oral()) return; dit = true; vaParler = true; quiParle(); const go = () => { if (moi !== essai) { vaParler = false; return; } if (vue === 'appel' && !passage) dire(t, undefined, role?.qui); else setTimeout(go, 120); }; go(); };
   try {
     if (tele()) {
-      actu = await trouverActu(moi); if (moi !== essai) return; const der = log.findLast(m => m.role === 'ai'), i0 = Math.min(der?.s ?? 0, actu.sujets.length - 1), debut = log.findIndex(m => m.role === 'ai' && m.s === i0);
-      change = choix != null || !HL && log.slice(Math.max(0, debut)).filter(m => m.role === 'me').length > 3 && log.at(-1)?.role === 'me'; sujet = choix ?? (change ? (i0 + 1) % actu.sujets.length : i0); role = tirer(log); if (change) role.pos = null; sommaire();
+      actu = await trouverActu(moi); if (moi !== essai) return; const der = log.findLast(m => m.role === 'ai'), i0 = Math.min(der?.s ?? 0, actu.sujets.length - 1);
+      change = choix != null; sujet = choix ?? i0;   // c'est lui qui change de sujet, jamais un compteur
+      role = tirer(log); if (change) role.pos = null; sommaire();
     } else sommaire();
     const q = [{ role: 'user', content: regles() + (role ? reglesPlateau(actu, sujet, role, change) : '') }, ...log.map(m => ({ role: m.role === 'me' ? 'user' : 'assistant', content: m.text })).slice(-20)];
     if (!log.length) q.push({ role: 'user', content: '(Start the role-play now with your first line. Set the scene in one short sentence, then ask your first question.)' }); else if (choix != null) q.push({ role: 'user', content: '(The show moves on to the topic the learner picked.)' });
@@ -236,7 +245,7 @@ async function repondre(choix) {
     if (der?.role === 'me' && r?.fix?.better && normal(r.fix.better) !== normal(der.text)) { der.fix = { better: String(r.fix.better), why_fr: String(r.fix.why_fr || '') }; neuf = der; }
     const mot = { role: 'ai', text: rep }; if (role) { if (r?.qui) role.qui = r.qui; if (r?.s != null) sujet = r.s; Object.assign(mot, { qui: role.qui, s: sujet }, role.pos && !HL && { pos: role.pos }, r?.k && { k: r.k, tr: r.tr }); } log.push(mot); if (role) sommaire(); noter(); dessinerFil(neuf); lire(rep);
     if (HL?.fini(sit, log)) { statut('L’appel est fini. Réponds si tu veux, puis raccroche pour voir ton bilan.'); return; }
-    if (oral()) statut(HL && !autoMort ? 'Écoute, puis réponds à voix haute.' : 'Écoute, puis appuie sur « Parler ».'); else statut(dict ? 'Appuie sur « Parler », réponds en anglais, puis appuie sur « J’ai fini ».' : dictVu ? 'Le micro n’est pas disponible ici. Tape ta réponse, ou dicte avec le micro de ton clavier.' : 'À toi.');
+    if (oral()) statut(LIBRE && !autoMort ? 'Écoute, puis réponds à voix haute.' : 'Écoute, puis appuie sur « Parler ».'); else statut(dict ? 'Appuie sur « Parler », réponds en anglais, puis appuie sur « J’ai fini ».' : dictVu ? 'Le micro n’est pas disponible ici. Tape ta réponse, ou dicte avec le micro de ton clavier.' : 'À toi.');
   } catch (e) { if (moi !== essai) return; ligne?.remove(); if (e?.code !== 'cancelled') { statut(erreurIA(e?.code) + ' ', true); $('statut').append(lien('Réessayer', () => { if (!occupe) repondre(); })); } }
   finally { if (moi === essai) occuper(false); }
 }
@@ -389,7 +398,7 @@ function noterPhrase(en, t) { const r = comparer(en, t), avant = meilleur(en); c
 function sansMicro(c) { if (c === 'unavailable') { micMort = true; montrerOral(); } if (vue === 'repete') { $('rDicte').hidden = false; $('rMicro').hidden = micMort; } }
 $('rDicte')?.addEventListener('submit', e => { e.preventDefault(); const t = $('rDit').value.trim(); if (!t) { $('rScore').textContent = 'Dicte ou tape la phrase dans la case.'; $('rDit').focus(); return; } $('rDit').value = ''; $('rDit').blur(); noterPhrase(phraseIci()[0], t); });
 function finMicroR() { $('rMicro').classList.remove('vif'); $('rMicro').disabled = false; $('rMicroMot').textContent = 'Répéter'; }
-function couperMicro() { if (micCible) { micCible = null; finMicroR(); } if (micVif) dict.stop().catch(() => { }); taire(); }
+function couperMicro() { if (micCible) { micCible = null; finMicroR(); } if (micVif) (dict.annuler || dict.stop)().catch(() => { }); taire(); }
 function direListe(l) { if (!l.length || micVif) return; numero++; if (tts) { tts.speak(l.map(t => ({ text: t, language: 'en' })), { rate: vitesse(), voice: prefs.voix, qui: 'modele' }).catch(e => e?.code !== 'stopped' && message('La voix ne répond pas. Réessaie dans un instant.')); return; } try { speechSynthesis.cancel(); l.forEach(t => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-GB'; u.rate = vitesse(); speechSynthesis.speak(u); }); } catch { } }
 $('supprimer').onclick = () => { const n = pq, v = perso[n]; if (!v) return; delete perso[n]; boite.set('custom', perso); prendre(Object.keys(PAQUETS)[0]); message('Paquet supprimé', () => { perso[n] = v; boite.set('custom', perso); prendre(n); }); };
 $('gen').onsubmit = async e => {
@@ -415,7 +424,7 @@ const ouvrir = d => { const m = $('mot'); d.showModal(); d.append(m); d.onclose 
 $('nReglages').onclick = () => ouvrir($('dReglages'));
 function pilules(id, cle, l) { for (const [v, t] of l) { const a = el('label', 'pil'), i = el('input'); i.type = 'radio'; i.name = cle; i.value = v; i.id = cle + '-' + v.replace('.', '-'); i.checked = prefs[cle] === v; i.onchange = () => { prefs[cle] = v; boite.set('prefs', prefs); if (vue === 'chemin') { station = prefs.level; cheminEcran(); } }; a.append(i, el('span', '', t)); $(id).append(a); } }
 pilules('niveaux', 'level', ['A2', 'B1', 'B2', 'C1', 'C2'].map(x => [x, x])); pilules('vitesses', 'speed', [['0.8', 'Lente'], ['0.9', 'Posée'], ['1', 'Normale'], ['1.15', 'Rapide']]); pilules('pauses', 'pause', [['2', '2 secondes'], ['3', '3 secondes'], ['5', '5 secondes']]);
-if (HL) $('voixChoix').hidden = true; else { pilules('voixChoix', 'voix', [['buttery', 'Voix 1'], ['airy', 'Voix 2'], ['glassy', 'Voix 3'], ['rounded', 'Voix 4']]); $('voixChoix').addEventListener('change', () => dire('Hi! It’s good to hear you. So, how was your day?')); }
+if (GH) $('voixChoix').hidden = true; else { pilules('voixChoix', 'voix', [['buttery', 'Voix 1'], ['airy', 'Voix 2'], ['glassy', 'Voix 3'], ['rounded', 'Voix 4']]); $('voixChoix').addEventListener('change', () => dire('Hi! It’s good to hear you. So, how was your day?')); }
 for (const k of ['fixes', 'autoplay']) { $(k).checked = prefs[k]; $(k).onchange = () => { prefs[k] = $(k).checked; boite.set('prefs', prefs); if (k === 'autoplay' && !prefs[k]) taire(); }; }
 
 /* ---------- 3D : chargée après le texte ; sinon, une image fixe ---------- */
@@ -433,12 +442,20 @@ async function trois() {
 let scene3 = null; $('anime').checked = veut3D(); $('anime').onchange = () => { prefs.anime = $('anime').checked; boite.set('prefs', prefs); trois(); };
 
 /* ---------- sauvegarde par fichier ; reprise et installation dans la version GitHub ---------- */
-const depot = HL ? null : use('downloads');
+const depot = GH ? null : use('downloads');
 $('exporter').onclick = async () => { const d = {}; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k.startsWith('su.')) d[k] = localStorage.getItem(k); } const nom = `speak-up-${jour()}.json`, texte = JSON.stringify({ site: 'Speak Up', donnees: d }), note = t => { $('sauveNote').textContent = t; };
   if (!Object.keys(d).length) { note('Rien à enregistrer : aucune progression dans ce navigateur.'); return; }
-  if (!HL) { $('exporter').disabled = true; note('Je prépare ton fichier…'); try { const dl = await depot; if (!dl) throw 0; await dl.save({ filename: nom, data: texte }); note(`Fichier enregistré : ${nom}`); } catch { note('Le fichier n’a pas été enregistré. Appuie encore, puis accepte l’enregistrement.'); } $('exporter').disabled = false; return; }
+  if (!GH) { $('exporter').disabled = true; note('Je prépare ton fichier…'); try { const dl = await depot; if (!dl) throw 0; await dl.save({ filename: nom, data: texte }); note(`Fichier enregistré : ${nom}`); } catch { note('Le fichier n’a pas été enregistré. Appuie encore, puis accepte l’enregistrement.'); } $('exporter').disabled = false; return; }
   const a = el('a'); a.href = URL.createObjectURL(new Blob([texte], { type: 'application/json' })); a.download = nom; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); note('Fichier enregistré.'); };
-if (HL) {
+if (GH) {
+  for (const d of document.querySelectorAll('[data-ia]')) d.hidden = (d.dataset.ia === 'oui') !== !!CV; if (CV && prefs.pause === '3' && !prefs.v3) { prefs.v3 = 1; prefs.pause = '2'; boite.set('prefs', prefs); const r = $('pause-2'); if (r) r.checked = true; }
+  const note = t => { $('cleNote').textContent = t; }; for (const b of document.querySelectorAll('.ouvreCle')) b.onclick = () => { if ($('dReglages').open) $('dReglages').close(); ouvrir($('dCle')); };
+  $('fCle').onsubmit = async e => {
+    if (e.submitter?.value === 'ferme') return; e.preventDefault(); const c = $('cle').value.trim(); if (!/^gsk_\w{20,}$/.test(c)) { note('Une clé Groq commence par « gsk_ ». Copie-la en entier.'); return; } $('cleOk').disabled = true; note('J’essaie ta clé…');
+    try { const M = CV || await import('./cerveau.js'), r = await M.essayer(c); if (!M.poserCle(c)) throw { code: 'stock' }; $('cle').value = ''; $('cleVoix').hidden = r.souci !== 'conditions'; $('cleFin').hidden = false; $('cleOk').hidden = true; note(r.voixOk ? 'Ça marche. L’IA t’écoute, te répond et te parle.' : r.souci === 'conditions' ? 'L’IA marche. Pour sa voix humaine, il reste une case à accepter chez Groq. Sinon, j’utilise la voix du téléphone.' : 'L’IA marche. Sa voix humaine ne répond pas pour l’instant, alors j’utilise la voix du téléphone.'); }
+    catch (x) { note({ cle: 'Groq ne reconnaît pas cette clé. Copie-la encore une fois.', network: 'Pas de connexion. Vérifie Internet et réessaie.', limite: 'Groq dit que la limite gratuite est atteinte. Réessaie dans une minute.', stock: 'Ce navigateur refuse de garder la clé. Quitte la navigation privée.' }[x?.code] || 'L’essai n’a pas marché. Réessaie dans un instant.'); } $('cleOk').disabled = false;
+  };
+  $('cleFin').onclick = () => location.reload(); $('cleOter').hidden = !CV; $('cleOter').onclick = () => { CV.poserCle(''); location.reload(); };
   let recu = null; $('importer').onclick = () => $('fichier').click();
   $('fichier').onchange = async () => { const f = $('fichier').files[0]; $('fichier').value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); const l = Object.entries(d.donnees || {}).filter(([k, v]) => k.startsWith('su.') && typeof v === 'string'); l.forEach(([, v]) => JSON.parse(v)); if (d.site !== 'Speak Up' || !l.length) throw 0; recu = l; $('remplacer').hidden = false; $('sauveNote').textContent = 'Ce fichier va remplacer la progression de cet appareil.'; } catch { recu = null; $('remplacer').hidden = true; $('sauveNote').textContent = 'Ce fichier ne vient pas de Speak Up.'; } };
   $('remplacer').onclick = () => { if (!recu) return; Object.keys(localStorage).filter(k => k.startsWith('su.')).forEach(k => localStorage.removeItem(k)); recu.forEach(([k, v]) => localStorage.setItem(k, v)); location.reload(); };

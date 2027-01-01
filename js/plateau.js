@@ -31,12 +31,13 @@ THIS IS A LIVE TV BASKETBALL DEBATE. You speak as ${role.qui}, a pundit. The oth
 News checked on ${actu.jour}:
 ${actu.sujets.map((x, k) => `${k + 1}. ${x.title}: ${x.faits.join(' ')}`).join('\n')}
 Current topic: ${i + 1}. ${s.title} Debate question: ${s.question}
-${change ? 'You now open this topic: give the news in one short sentence, then ask the learner for their opinion.' : role.pos ? 'This turn: ' + POSITIONS[role.pos] + ' If they gave no opinion, ask them to pick a side.' : 'Open the show in one short sentence, give the news of this topic, then ask the learner for their opinion.'}
+${change ? 'You now open this topic: give the news in one short sentence, then ask the learner for their opinion.' : role.pos ? 'This turn: ' + POSITIONS[role.pos] + ' Attack or support their exact argument, not the topic in general. If they asked a question, answer it instead. If they gave no opinion, react to what they said.' : 'Open the show in one short sentence, give the news of this topic, then ask the learner for their opinion.'}
 - Your own memory of the NBA is out of date. Results, numbers, injuries, trades and which team a player is on come ONLY from the news above or from the learner. Opinions are free, invented facts are forbidden.
+- The news is only background. The learner leads: if they want another topic, player, team, era or their own team, go there at once and debate it. Stay on a topic as long as they have things to say.
 - If the learner brings news that is not in the list, say you have not checked it, and debate the idea.
 - If their argument is really good, you may change your mind. Criticise basketball, never the person.
 - Player and team names are often misheard by speech recognition: guess the right name and use it.
-- No role labels, do not start with your name. 2 or 3 short spoken sentences, then ONE question.`; };
+- No role labels, do not start with your name. Keep the length limit above.`; };
 export const aidePlateau = (actu, i) => ` One answer agrees, one disagrees, one is in between; each gives a reason. Use only these facts: ${actu.sujets[i].faits.join(' ')}`;
 
 /* ---------- sans IA : chaque sujet a une question, deux camps, et la réaction de chaque camp ---------- */

@@ -70,11 +70,19 @@ const etatVoix = state => ecouteurs.forEach(f => f({ state }));
 const lecteur = window.Audio ? new Audio() : null, paquets = {}; let adresse = null;
 const paquet = v => paquets[v] ||= fetch(`audio/${v}.bin`).then(r => { if (!r.ok) throw 0; return r.arrayBuffer(); }).catch(e => { delete paquets[v]; throw e; });
 export const preparer = qui => { for (const v of new Set([VOIX[qui] || VOIX.modele, VOIX.modele, ...(qui === 'tv' ? [VOIX.Alex, VOIX.Casey] : [])])) paquet(v).catch(() => { }); };
+let synthese = null; export const brancherVoix = f => { synthese = f; };   // voix fabriquées à la demande, quand l'IA est activée
+function jouer(blob, t, rate, moi) {
+  if (adresse) URL.revokeObjectURL(adresse); lecteur.title = t; lecteur.src = adresse = URL.createObjectURL(blob); lecteur.preservesPitch = true; lecteur.playbackRate = rate;
+  return new Promise(ok => { finir = () => ok('coupee'); lecteur.onplaying = () => { if (moi === tour) etatVoix('speaking'); }; lecteur.onended = () => ok('dite'); lecteur.onerror = () => ok('absente'); lecteur.play().catch(() => ok(moi === tour ? 'absente' : 'coupee')); });
+}
+async function fabriquee(t, qui, rate, moi) {
+  if (!synthese || !lecteur) return 'absente'; const l = await synthese(t, qui); if (moi !== tour) return 'coupee'; if (!l) return 'absente';
+  for (const [i, b] of l.entries()) { const r = await jouer(b, t, rate, moi); if (r !== 'dite') return i && r === 'absente' ? 'dite' : r; if (moi !== tour) return 'coupee'; } return 'dite';
+}
 async function humaine(t, qui, rate, moi) {
   const v = [VOIX[qui], VOIX.modele].find(v => v && SONS[v]?.[t]); if (!v || !lecteur) return 'absente';
   let o; try { o = await paquet(v); } catch { return 'absente'; } if (moi !== tour) return 'coupee'; const [d, n] = SONS[v][t];
-  if (adresse) URL.revokeObjectURL(adresse); lecteur.title = t; lecteur.src = adresse = URL.createObjectURL(new Blob([o.slice(d, d + n)], { type: 'audio/mpeg' })); lecteur.preservesPitch = true; lecteur.playbackRate = rate;
-  return new Promise(ok => { finir = () => ok('coupee'); lecteur.onplaying = () => { if (moi === tour) etatVoix('speaking'); }; lecteur.onended = () => ok('dite'); lecteur.onerror = () => ok('absente'); lecteur.play().catch(() => ok(moi === tour ? 'absente' : 'coupee')); });
+  return jouer(new Blob([o.slice(d, d + n)], { type: 'audio/mpeg' }), t, rate, moi);
 }
 // Voix de l'appareil, seulement pour les phrases que l'application ne connaît pas (celles que tu ajoutes).
 const appareil = (t, rate, moi) => S && window.SpeechSynthesisUtterance ? new Promise(ok => { const v = choisirVoix(), u = new SpeechSynthesisUtterance(t); finir = () => ok('coupee'); u.lang = v?.lang || 'en-GB'; if (v) u.voice = v; u.rate = rate * .95; u.onstart = () => { if (moi === tour) etatVoix('speaking'); }; u.onend = () => ok('dite'); u.onerror = () => ok(moi === tour ? 'dite' : 'coupee'); garde = [u]; S.speak(u); }) : 'dite';
@@ -83,7 +91,7 @@ export const tts = lecteur || S ? {
   onState(f) { ecouteurs.push(f); },
   async speak(t, { rate = 1, qui } = {}) {                      // se termine quand tout est dit
     const moi = ++tour; silence();
-    for (const x of Array.isArray(t) ? t.map(x => x.text) : [t]) { let r = await humaine(x, qui, rate, moi); if (r === 'absente' && moi === tour) r = await appareil(x, rate, moi); if (moi !== tour || r === 'coupee') throw { code: 'stopped' }; }
+    for (const x of Array.isArray(t) ? t.map(x => x.text) : [t]) { let r = await humaine(x, qui, rate, moi); if (r === 'absente' && moi === tour) r = await fabriquee(x, qui, rate, moi); if (r === 'absente' && moi === tour) r = await appareil(x, rate, moi); if (moi !== tour || r === 'coupee') throw { code: 'stopped' }; }
     etatVoix('idle');
   },
   async stop() { tour++; silence(); etatVoix('idle'); }
