@@ -46,6 +46,7 @@
         <p id="prochain"></p>
         <div class="rang"><button class="rouge" id="decrocher">Décrocher</button><button class="verre" id="porte" aria-pressed="false" hidden>Ouvrir la porte</button></div>
         <button class="lien" id="neuf" hidden>Commencer un nouvel appel</button>
+        <button class="lien ouvreCle" data-ia="non">Activer les vraies discussions avec l’IA</button>
       </div>
       <div class="jour">
         <p class="grand"><b id="minutes">0</b><span>min sur 20</span></p>
@@ -63,7 +64,7 @@
       </div>
       <div id="installer"><h2>Mets-la sur ton téléphone</h2><p>Sur iPhone, ouvre cette page dans Safari, touche Partager, puis « Sur l’écran d’accueil ».</p></div>
       <div id="sauver"><h2>Ta sauvegarde</h2><p>Ta progression reste sur cet appareil. Un fichier te permet de la garder ou de la passer sur un autre.</p><div class="rang"><button class="gris" id="exporter">Enregistrer un fichier</button><button class="gris" id="importer">Reprendre un fichier</button><button class="noir" id="remplacer" hidden>Remplacer ma progression</button></div><input id="fichier" type="file" accept="application/json,.json" hidden><p id="sauveNote" role="status"></p></div>
-      <footer>Les conversations suivent des dialogues écrits à l’avance, sans intelligence artificielle. Leurs voix sont fabriquées par ordinateur avec Kokoro (licence Apache 2.0). Quand tu utilises le micro, ton navigateur peut envoyer ta voix à son fabricant (Apple ou Google) pour la transformer en texte. Tous les objets en 3D sont dessinés en code pour ce site. Moteur 3D : three.js (licence MIT). Police : Cabin, de Pablo Impallari (licence OFL). Ta progression reste dans ce navigateur.</footer>
+      <footer><span data-ia="non">Les conversations suivent des dialogues écrits à l’avance, sans intelligence artificielle. Quand tu utilises le micro, ton navigateur peut envoyer ta voix à son fabricant (Apple ou Google) pour la transformer en texte. </span><span data-ia="oui" hidden>Tes paroles et tes phrases sont envoyées à Groq, aux États-Unis, pour être comprises et recevoir une réponse. Une IA peut se tromper. </span>Les voix fabriquées à l’avance viennent de Kokoro (licence Apache 2.0). Tous les objets en 3D sont dessinés en code pour ce site. Moteur 3D : three.js (licence MIT). Police : Cabin, de Pablo Impallari (licence OFL). Ta progression reste dans ce navigateur.</footer>
     </div>
   </section>
 </main>
@@ -98,7 +99,7 @@
   </section>
   <section class="calme"><div class="large deux">
     <div><h2>Les paquets</h2><div id="paquets" role="radiogroup" aria-label="Paquet de phrases"></div>
-      <form id="gen"><label for="genTheme">Créer ton paquet</label><div class="rang"><input id="genTheme" type="text" placeholder="Au garage, mon métier…" autocomplete="off"></div><label for="genPhrases">Tes phrases, une par ligne</label><textarea id="genPhrases" rows="4" placeholder="My car is broken. = Ma voiture est en panne."></textarea><div class="rang"><button class="noir" id="genBtn">Créer le paquet</button></div><p id="genStatut" role="status"></p></form></div>
+      <form id="gen"><label for="genTheme">Créer ton paquet</label><div class="rang"><input id="genTheme" type="text" placeholder="Au garage, mon métier…" autocomplete="off"></div><label for="genPhrases" data-ia="non">Tes phrases, une par ligne</label><textarea data-ia="non" id="genPhrases" rows="4" placeholder="My car is broken. = Ma voiture est en panne."></textarea><div class="rang"><button class="noir" id="genBtn">Créer le paquet</button></div><p id="genStatut" role="status"></p></form></div>
     <div><h2 id="listeTitre"></h2><div class="rang"><button class="gris" id="toutEcouter">Écouter tout le paquet</button><button class="gris" id="supprimer" hidden>Supprimer ce paquet</button></div><div id="liste"></div></div>
   </div></section>
 </main>
@@ -190,8 +191,18 @@
   </div>
 </main>
 
+<dialog id="dCle" aria-labelledby="tC"><form id="fCle" method="dialog" autocomplete="off">
+  <div class="tete"><h2 id="tC">Une vraie discussion</h2><button class="gris" value="ferme" formnovalidate>Fermer</button></div>
+  <p>Pour t’écouter et te répondre vraiment, l’application a besoin d’une clé gratuite chez Groq. Tu la crées une seule fois.</p>
+  <ol><li>Ouvre <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">console.groq.com/keys</a> et crée ton compte. N’ajoute pas de carte bancaire.</li><li>Appuie sur « Create API Key », puis copie la clé.</li><li>Colle-la ici.</li></ol>
+  <label for="cle">Ta clé</label><input id="cle" type="password" placeholder="gsk_…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+  <p id="cleNote" role="status"></p><a id="cleVoix" hidden href="https://console.groq.com/playground?model=canopylabs%2Forpheus-v1-english" target="_blank" rel="noopener noreferrer">Accepter les conditions de la voix chez Groq</a>
+  <div class="rang"><button class="gris" id="cleOk" value="ok">Essayer et activer</button><button type="button" class="gris" id="cleFin" hidden>Commencer</button><button type="button" class="gris" id="cleOter" hidden>Retirer la clé</button></div>
+  <p class="aideCle">La clé reste sur cet appareil. Ne l’envoie à personne. Ce que tu dis part chez Groq, aux États-Unis.</p>
+</form></dialog>
 <dialog id="dReglages" aria-labelledby="tR"><form method="dialog">
   <div class="tete"><h2 id="tR">Réglages</h2><button class="gris" value="ok">Fermer</button></div>
+  <fieldset><legend>Ton partenaire IA</legend><p class="aideCle"><span data-ia="non">Pas encore activé : les dialogues sont écrits à l’avance.</span><span data-ia="oui" hidden>Activé : il écoute et répond à ce que tu dis.</span></p><button type="button" class="gris ouvreCle"><span data-ia="non">Activer</span><span data-ia="oui" hidden>Changer la clé</span></button></fieldset>
   <fieldset id="niveaux"><legend>Ton niveau</legend></fieldset>
   <fieldset id="voixChoix"><legend>Voix (touche pour écouter)</legend></fieldset>
   <fieldset id="vitesses"><legend>Vitesse de la voix</legend></fieldset>
