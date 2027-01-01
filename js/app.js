@@ -177,8 +177,14 @@ $('recommencer').onclick = () => { quitter(); log = []; logSit = sit.id; ouvert 
 let actu = null, sujet = 0, orateur = null; const tele = () => sit.id === 'tv';
 const dateFr = j => new Date(j + 'T12:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 // Infos cherchées sur le web une fois par jour, gardées dans ce navigateur. Sinon, celles écrites avec le site, avec leur date.
+// Avec la clé : ESPN, relu à chaque ouverture et avant chaque débat (au plus toutes les 20 minutes). Un débat commencé garde ses infos.
+let quete = null; const enDebat = () => ouvert && logSit === 'tv' && log.length > 0;
+function rafraichir() {
+  if (!CV || enDebat()) return Promise.resolve(null); const g = boite.get('actu', null); if (g?.espn && Date.now() - g.espn < 12e5) return Promise.resolve(g);
+  return quete ||= import('./actu.js').then(m => m.chercher()).then(l => { const a = lireActu({ sujets: l }, jour()); if (!a) return null; a.espn = Date.now(); if (!enDebat()) { boite.set('actu', a); if (vue === 'situations' && tele()) scene?.titre(a.sujets[0].title); } return a; }).catch(() => null).finally(() => { quete = null; });
+}
 async function trouverActu(moi) {
-  if (HL) return FIXE; if (actu && log.length) return actu; const g = boite.get('actu', null); if (g?.sujets?.length && g.jour === jour()) return g;   // un débat commencé garde ses infos
+  if (HL) return FIXE; if (CV) { if (actu && log.length) return actu; const g = boite.get('actu', null); if (log.length) return g || FIXE; statut('Je prends l’actu NBA du jour…'); const a = await rafraichir(); statut(''); return a || boite.get('actu', null) || FIXE; } if (actu && log.length) return actu; const g = boite.get('actu', null); if (g?.sujets?.length && g.jour === jour()) return g;   // un débat commencé garde ses infos
   await pretIA; if (!sample) throw { code: 'absent' }; const lim = await sample.limits?.().catch(() => null); if (!lim?.webSearch) return FIXE;
   const c = ctl = new AbortController(); let passer; const saut = new Promise(r => { passer = () => r(null); }), t = setTimeout(passer, 90000);
   statut('Je cherche l’actu NBA du jour sur le web, une minute environ. '); $('statut').append(lien(`Commencer avec les infos du ${dateFr(FIXE.jour)}`, passer));
@@ -187,7 +193,7 @@ async function trouverActu(moi) {
 }
 const reprendreActu = () => { if (tele() && log.length) { actu ||= HL ? FIXE : boite.get('actu', null) || FIXE; sujet = Math.min(log.findLast(m => m.role === 'ai')?.s ?? 0, actu.sujets.length - 1); } $('sommaire').open = false; sommaire(); };
 function sommaire() {
-  const s = $('sommaire'); s.hidden = !tele() || !actu; if (s.hidden) return; $('somTitre').textContent = `Au sommaire : ${actu.sujets[sujet]?.titre || ''}`; scene?.titre(actu.sujets[sujet]?.title); const L = $('somListe'); L.textContent = ''; L.append(el('p', '', `Infos vérifiées le ${dateFr(actu.jour)}.` + (HL ? ' Elles sont écrites avec l’application.' : '')));
+  const s = $('sommaire'); s.hidden = !tele() || !actu; if (s.hidden) return; $('somTitre').textContent = `Au sommaire : ${actu.sujets[sujet]?.titre || ''}`; scene?.titre(actu.sujets[sujet]?.title); const L = $('somListe'); L.textContent = ''; L.append(el('p', '', (actu.espn ? `Infos lues chez ESPN le ${dateFr(actu.jour)} à ${new Date(actu.espn).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}.` : `Infos vérifiées le ${dateFr(actu.jour)}.`) + (HL ? ' Elles sont écrites avec l’application.' : '')));
   actu.sujets.forEach((x, i) => { const d = el('div', 'sujet'), o = el('div', 'outils'), u = el('ul'); u.lang = 'en'; x.faits.forEach(f => u.append(el('li', '', f))); x.sources.forEach(([n, h]) => { const a = el('a', 'lien', n); a.href = h; a.target = '_blank'; a.rel = 'noopener noreferrer'; o.append(a); }); const b = el('button', 'verre', i === sujet ? 'Reprendre ce sujet' : 'En parler'); b.onclick = async () => { if (micVif && oral()) await couper(); if (occupe || micVif || passage) { statut('Attends la fin de la réplique.'); return; } $('sommaire').open = false; $('idees').textContent = ''; taire(); repondre(i); }; o.prepend(b); d.append(el('strong', '', x.titre), u, o); L.append(d); });
 }
 
@@ -460,7 +466,12 @@ if (GH) {
   $('fichier').onchange = async () => { const f = $('fichier').files[0]; $('fichier').value = ''; if (!f) return; try { const d = JSON.parse(await f.text()); const l = Object.entries(d.donnees || {}).filter(([k, v]) => k.startsWith('su.') && typeof v === 'string'); l.forEach(([, v]) => JSON.parse(v)); if (d.site !== 'Speak Up' || !l.length) throw 0; recu = l; $('remplacer').hidden = false; $('sauveNote').textContent = 'Ce fichier va remplacer la progression de cet appareil.'; } catch { recu = null; $('remplacer').hidden = true; $('sauveNote').textContent = 'Ce fichier ne vient pas de Speak Up.'; } };
   $('remplacer').onclick = () => { if (!recu) return; Object.keys(localStorage).filter(k => k.startsWith('su.')).forEach(k => localStorage.removeItem(k)); recu.forEach(([k, v]) => localStorage.setItem(k, v)); location.reload(); };
   if (navigator.standalone || matchMedia('(display-mode: standalone)').matches) $('installer').hidden = true;
-  navigator.storage?.persist?.().catch(() => { }); if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+  navigator.storage?.persist?.().catch(() => { }); // À chaque ouverture, même quand le téléphone la ressort de sa mémoire : nouvelle version, puis actu. Jamais pendant un appel.
+  let aJour = false, vu = 0, reg = null; const calmeIci = () => vue === 'accueil' && !passage && !micVif && !document.querySelector('dialog[open]') && !$('fichier').files.length, appliquer = () => { if (!aJour || !calmeIci()) return; aJour = false; try { sessionStorage.setItem('su-maj', '1'); } catch { } location.reload(); };
+  const ouverture = () => { if (document.hidden || Date.now() - vu < 15000) return; vu = Date.now(); reg?.update().catch(() => { }); rafraichir(); };
+  if ('serviceWorker' in navigator) { const ancien = !!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange', () => { if (!ancien) return; aJour = true; appliquer(); }); navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { reg = r; r.update().catch(() => { }); }).catch(() => { }); }
+  setInterval(appliquer, 1500); document.addEventListener('visibilitychange', ouverture); addEventListener('pageshow', ouverture); addEventListener('online', () => { vu = 0; ouverture(); }); ouverture();
+  try { if (sessionStorage.getItem('su-maj')) { sessionStorage.removeItem('su-maj'); message('Speak Up est à jour'); } } catch { }
 }
 if (ouvert && log.length) sit = SITUATIONS.find(s => s.id === logSit) || sit;
 accueil(); dessinerCarnet(); quiParle();
